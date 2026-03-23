@@ -2,6 +2,17 @@ import { useState, useEffect, useCallback } from 'react';
 
 const API = '/api';
 
+function getToken() {
+  return localStorage.getItem('drip_token');
+}
+
+function authHeaders(extra = {}) {
+  const token = getToken();
+  const headers = { ...extra };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
 export function useWardrobe() {
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -28,7 +39,11 @@ export function useWardrobe() {
   useEffect(() => { fetchWardrobe(); }, [fetchWardrobe]);
 
   const addItem = async (formData) => {
-    const res = await fetch(`${API}/items`, { method: 'POST', body: formData });
+    const res = await fetch(`${API}/items`, {
+      method: 'POST', body: formData,
+      headers: authHeaders(),
+    });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('Failed to add item');
     const item = await res.json();
     setItems((prev) => [...prev, item]);
@@ -38,9 +53,10 @@ export function useWardrobe() {
   const updateItem = async (id, updates) => {
     const res = await fetch(`${API}/items/${id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(updates),
     });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('Failed to update item');
     const updated = await res.json();
     setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
@@ -48,7 +64,10 @@ export function useWardrobe() {
   };
 
   const deleteItem = async (id) => {
-    const res = await fetch(`${API}/items/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/items/${id}`, {
+      method: 'DELETE', headers: authHeaders(),
+    });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('Failed to delete item');
     setItems((prev) => prev.filter((i) => i.id !== id));
   };
@@ -56,9 +75,10 @@ export function useWardrobe() {
   const saveOutfit = async (outfit) => {
     const res = await fetch(`${API}/outfits`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(outfit),
     });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('Failed to save outfit');
     const saved = await res.json();
     setOutfits((prev) => [...prev, saved]);
@@ -66,7 +86,10 @@ export function useWardrobe() {
   };
 
   const deleteOutfit = async (id) => {
-    const res = await fetch(`${API}/outfits/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API}/outfits/${id}`, {
+      method: 'DELETE', headers: authHeaders(),
+    });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('Failed to delete outfit');
     setOutfits((prev) => prev.filter((o) => o.id !== id));
   };
@@ -74,12 +97,30 @@ export function useWardrobe() {
   const randomizeOutfit = async (filters = {}) => {
     const res = await fetch(`${API}/randomize`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(filters),
     });
     if (!res.ok) throw new Error('Failed to randomize');
     return res.json();
   };
+
+  const login = async (password) => {
+    const res = await fetch(`${API}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) throw new Error('Wrong password');
+    const { token } = await res.json();
+    localStorage.setItem('drip_token', token);
+    return true;
+  };
+
+  const logout = () => {
+    localStorage.removeItem('drip_token');
+  };
+
+  const isLoggedIn = !!getToken();
 
   const categories = [...new Set(items.map((i) => i.category))].sort();
   const colors = [...new Set(items.map((i) => i.colors?.name).filter(Boolean))].sort();
@@ -91,5 +132,6 @@ export function useWardrobe() {
     addItem, updateItem, deleteItem,
     saveOutfit, deleteOutfit,
     randomizeOutfit,
+    login, logout, isLoggedIn,
   };
 }

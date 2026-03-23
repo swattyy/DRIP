@@ -40,6 +40,34 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use('/photos', express.static(PHOTOS_DIR));
 
+// ─── Auth ──────────────────────────────────────────────────
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '<retired-password>';
+
+app.post('/api/login', (req, res) => {
+  if (req.body.password === ADMIN_PASSWORD) {
+    res.json({ token: Buffer.from(ADMIN_PASSWORD).toString('base64') });
+  } else {
+    res.status(401).json({ error: 'Wrong password' });
+  }
+});
+
+// Protect mutating endpoints — GET is always public
+function requireAuth(req, res, next) {
+  if (req.method === 'GET') return next();
+  // Skip auth for login endpoint
+  if (req.path === '/api/login') return next();
+  // No password set = no auth required (local dev)
+  if (!process.env.ADMIN_PASSWORD) return next();
+
+  const token = req.headers.authorization?.replace('Bearer ', '');
+  if (token && Buffer.from(token, 'base64').toString() === ADMIN_PASSWORD) {
+    return next();
+  }
+  res.status(401).json({ error: 'Login required' });
+}
+
+app.use('/api', requireAuth);
+
 // Multer for photo uploads (save to temp, then convert if needed)
 const storage = multer.diskStorage({
   destination: 'photos/originals/',

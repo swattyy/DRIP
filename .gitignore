@@ -4,8 +4,8 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Personal photos — don't push to remote
-photos/originals/*.jpg
-photos/originals/*.png
-photos/originals/*.jpeg
-photos/processed/*.png
+# Uncomment these to exclude photos from git:
+# photos/originals/*.jpg
+# photos/originals/*.jpeg
+# photos/originals/*.png
+# photos/processed/*.png
