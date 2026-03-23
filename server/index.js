@@ -161,7 +161,16 @@ function startBgWorker() {
     console.log('  bg-worker.py not found, bg removal disabled');
     return;
   }
-  bgWorker = spawn('python', [workerPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  try {
+    bgWorker = spawn('python', [workerPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch {
+    console.log('  Python not available, bg removal disabled');
+    return;
+  }
+  bgWorker.on('error', () => {
+    console.log('  Python not available, bg removal disabled');
+    bgWorker = null;
+  });
   const rl = createInterface({ input: bgWorker.stdout });
   rl.on('line', (line) => {
     try {
@@ -193,11 +202,15 @@ function startBgWorker() {
       console.error('  bg-worker:', msg);
     }
   });
-  bgWorker.on('close', () => {
-    console.log('  bg-worker exited, restarting...');
+  bgWorker.on('close', (code) => {
     bgWorkerReady = false;
     bgWorker = null;
-    setTimeout(startBgWorker, 2000);
+    if (code === null || code === 0) {
+      console.log('  bg-worker exited, restarting...');
+      setTimeout(startBgWorker, 2000);
+    } else {
+      console.log('  bg-worker exited with code ' + code + ', bg removal disabled');
+    }
   });
 }
 
