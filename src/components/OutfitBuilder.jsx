@@ -1,176 +1,220 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useWardrobe } from '../hooks/useWardrobe';
 import ItemCard from './ItemCard';
 
 const SLOT_CONFIG = {
-  outerwear:  { label: 'Outerwear',  icon: '', category: 'outerwear' },
-  top:        { label: 'Top',        icon: '', category: 'top' },
-  bottom:     { label: 'Bottom',     icon: '', category: 'bottom' },
-  shoes:      { label: 'Shoes',      icon: '', category: 'shoes' },
-  accessory:  { label: 'Accessory',  icon: '', category: 'accessory' },
-  other:      { label: 'Other',      icon: '', category: null },
+  accessory:  { label: 'Hat',        category: 'accessory', subcategory: 'hat' },
+  top:        { label: 'Top',        category: 'top' },
+  outerwear:  { label: 'Outerwear',  category: 'outerwear' },
+  bottom:     { label: 'Bottom',     category: 'bottom' },
+  shoes:      { label: 'Shoes',      category: 'shoes' },
+  other:      { label: 'Watch',      category: 'accessory', subcategory: 'watch' },
 };
 
-// Where each item IMAGE renders on the mannequin (centered on body)
-const SLOT_RENDER = {
-  outerwear:  { top: '10%', left: '10%', width: '80%', height: '40%', zIndex: 30 },
-  top:        { top: '12%', left: '15%', width: '70%', height: '35%', zIndex: 20 },
-  bottom:     { top: '45%', left: '20%', width: '60%', height: '38%', zIndex: 15 },
-  shoes:      { top: '82%', left: '25%', width: '50%', height: '15%', zIndex: 10 },
-  accessory:  { top: '8%',  left: '65%', width: '25%', height: '15%', zIndex: 40 },
-  other:      { top: '38%', left: '65%', width: '25%', height: '15%', zIndex: 40 },
-};
-
-// Where each CLICK ZONE sits (non-overlapping so they're independently clickable)
-const SLOT_CLICKZONE = {
-  outerwear:  { top: '10%', left: '2%',  width: '16%', height: '35%' },
-  top:        { top: '10%', left: '18%', width: '44%', height: '20%' },
-  bottom:     { top: '45%', left: '15%', width: '47%', height: '35%' },
-  shoes:      { top: '80%', left: '15%', width: '47%', height: '18%' },
-  accessory:  { top: '5%',  left: '62%', width: '36%', height: '18%' },
-  other:      { top: '33%', left: '62%', width: '36%', height: '18%' },
-};
-
-function MannequinSilhouette() {
+function Slot({ slotKey, item, isActive, onClick, height, style = {} }) {
+  const photoSrc = item?.photo?.processed || item?.photo?.original;
   return (
-    <svg viewBox="0 0 200 440" fill="none" xmlns="http://www.w3.org/2000/svg"
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.12 }}>
-      {/* Head */}
-      <ellipse cx="100" cy="35" rx="22" ry="28" stroke="currentColor" strokeWidth="1.5" />
-      {/* Neck */}
-      <line x1="100" y1="63" x2="100" y2="78" stroke="currentColor" strokeWidth="1.5" />
-      {/* Shoulders */}
-      <path d="M 100 78 Q 100 85 60 92" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M 100 78 Q 100 85 140 92" stroke="currentColor" strokeWidth="1.5" />
-      {/* Torso */}
-      <path d="M 60 92 L 65 200 Q 100 210 135 200 L 140 92" stroke="currentColor" strokeWidth="1.5" />
-      {/* Arms */}
-      <path d="M 60 92 Q 45 140 50 185" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M 140 92 Q 155 140 150 185" stroke="currentColor" strokeWidth="1.5" />
-      {/* Legs */}
-      <path d="M 75 200 L 70 360" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M 125 200 L 130 360" stroke="currentColor" strokeWidth="1.5" />
-      {/* Feet */}
-      <path d="M 70 360 Q 65 375 55 378" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M 130 360 Q 135 375 145 378" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
+    <div className={`flatlay-slot ${isActive ? 'active' : ''}`}
+      onClick={() => onClick(slotKey)} style={{ height, ...style }}>
+      {item && photoSrc ? (
+        <img src={`/${photoSrc}`} alt={item.name}
+          style={{ height: '100%', maxWidth: '100%', objectFit: 'contain',
+            filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.08))' }}
+          onError={(e) => { e.target.style.display = 'none'; }} />
+      ) : (
+        <span className="flatlay-slot-label">{SLOT_CONFIG[slotKey].label}</span>
+      )}
+    </div>
   );
 }
 
-function MannequinViewer({ slots, getItemById, onSlotClick, activeSlot }) {
-  const hasAnyItem = Object.values(slots).some(Boolean);
+function FlatLayViewer({ slots, getItemById, onSlotClick, activeSlot }) {
+  const hasTop = !!slots['top'];
+  const hasOuterwear = !!slots['outerwear'];
+  const bothTops = hasTop && hasOuterwear;
 
   return (
-    <div className="mannequin-viewer">
-      <MannequinSilhouette />
+    <div className="flatlay-viewer">
+      {/* Accessory (hat) */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: -80 }}>
+        <Slot slotKey="accessory" item={getItemById(slots['accessory'])}
+          isActive={activeSlot === 'accessory'} onClick={onSlotClick} height={200} />
+      </div>
 
-      {/* Render layer — images positioned and layered (not clickable) */}
-      {Object.entries(SLOT_RENDER).map(([slotKey, pos]) => {
-        const item = getItemById(slots[slotKey]);
-        const photoSrc = item?.photo?.processed || item?.photo?.original;
-        if (!item || !photoSrc) return null;
+      {/* Top + Outerwear — with watch/other at wrist level */}
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
+        position: 'relative', zIndex: 2 }}>
+        <Slot slotKey="top" item={getItemById(slots['top'])}
+          isActive={activeSlot === 'top'} onClick={onSlotClick} height={300}
+          style={bothTops ? { zIndex: 2 } : {}} />
 
-        return (
-          <div
-            key={`render-${slotKey}`}
-            style={{
-              position: 'absolute', pointerEvents: 'none',
-              top: pos.top, left: pos.left,
-              width: pos.width, height: pos.height,
-              zIndex: pos.zIndex,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <img
-              src={`/${photoSrc}`}
-              alt={item.name}
-              style={{
-                width: '100%', height: '100%',
-                objectFit: 'contain',
-                filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.5))',
-              }}
-              onError={(e) => { e.target.style.display = 'none'; }}
-            />
-          </div>
-        );
-      })}
+        {(hasOuterwear || !hasTop) && (
+          <Slot slotKey="outerwear" item={getItemById(slots['outerwear'])}
+            isActive={activeSlot === 'outerwear'} onClick={onSlotClick} height={300}
+            style={bothTops ? { marginLeft: '-22%', zIndex: 1 } : {}} />
+        )}
 
-      {/* Click zones — non-overlapping, always on top */}
-      {Object.entries(SLOT_CLICKZONE).map(([slotKey, zone]) => {
-        const item = getItemById(slots[slotKey]);
-        const isActive = activeSlot === slotKey;
-
-        return (
-          <div
-            key={`click-${slotKey}`}
-            className={`mannequin-slot ${isActive ? 'active' : ''}`}
-            style={{
-              position: 'absolute',
-              top: zone.top, left: zone.left,
-              width: zone.width, height: zone.height,
-              zIndex: 50,
-            }}
-            onClick={() => onSlotClick(slotKey)}
-          >
-            {!item && (
-              <div className="mannequin-slot-empty">
-                <span className="mannequin-slot-icon">{SLOT_CONFIG[slotKey].icon}</span>
-                <span className="mannequin-slot-label">{SLOT_CONFIG[slotKey].label}</span>
-              </div>
-            )}
-          </div>
-        );
-      })}
-
-      {!hasAnyItem && (
-        <div style={{
-          position: 'absolute', bottom: '4%', left: 0, right: 0,
-          textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8125rem',
-          zIndex: 0,
-        }}>
-          Click a slot to start building
+        {/* Watch/other — bracelet zone off the sleeve */}
+        <div style={{ position: 'absolute', right: -60, top: '75%', transform: 'translateY(-50%)' }}>
+          <Slot slotKey="other" item={getItemById(slots['other'])}
+            isActive={activeSlot === 'other'} onClick={onSlotClick} height={160} />
         </div>
-      )}
+      </div>
+
+      {/* Bottom — shirt overlaps on top visually */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -120, position: 'relative', zIndex: 1 }}>
+        <Slot slotKey="bottom" item={getItemById(slots['bottom'])}
+          isActive={activeSlot === 'bottom'} onClick={onSlotClick} height={400} />
+      </div>
+
+      {/* Shoes */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -30 }}>
+        <Slot slotKey="shoes" item={getItemById(slots['shoes'])}
+          isActive={activeSlot === 'shoes'} onClick={onSlotClick} height={240} />
+      </div>
+    </div>
+  );
+}
+
+const PICKER_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'accessory', label: 'Hat', subcategory: 'hat' },
+  { key: 'top', label: 'Top' },
+  { key: 'outerwear', label: 'Outerwear' },
+  { key: 'bottom', label: 'Bottom' },
+  { key: 'shoes', label: 'Shoes' },
+  { key: 'watch', label: 'Watch', subcategory: 'watch' },
+];
+
+function PickerPanel({ activeSlot, setActiveSlot, items, slots, onPick, getAvailable, onClear }) {
+  const [tab, setTab] = useState(activeSlot || 'all');
+
+  // Sync tab when a slot is clicked on the flatlay
+  const effectiveTab = activeSlot || tab;
+
+  const usedIds = Object.values(slots).filter(Boolean);
+
+  const filtered = effectiveTab === 'all'
+    ? items.filter((i) => !usedIds.includes(i.id))
+    : items.filter((i) => {
+        if (usedIds.includes(i.id)) return false;
+        const tabCfg = PICKER_TABS.find((t) => t.key === effectiveTab);
+        if (!tabCfg) return false;
+        if (tabCfg.subcategory) return i.subcategory === tabCfg.subcategory;
+        return i.category === effectiveTab;
+      });
+
+  const handleTabClick = (key) => {
+    setTab(key);
+    // Map tab to slot for picking
+    const slotMap = { hat: 'accessory', top: 'top', outerwear: 'outerwear', bottom: 'bottom', shoes: 'shoes', watch: 'other' };
+    const tabCfg = PICKER_TABS.find((t) => t.key === key);
+    if (key !== 'all' && slotMap[key]) {
+      setActiveSlot(slotMap[key]);
+    } else if (tabCfg?.subcategory === 'hat') {
+      setActiveSlot('accessory');
+    } else if (tabCfg?.subcategory === 'watch') {
+      setActiveSlot('other');
+    } else {
+      setActiveSlot(null);
+    }
+  };
+
+  const handleItemClick = (item) => {
+    // Determine which slot this item should go into
+    if (activeSlot) {
+      onPick(activeSlot, item.id);
+      return;
+    }
+    // Auto-assign by category/subcategory
+    if (item.subcategory === 'hat') onPick('accessory', item.id);
+    else if (item.subcategory === 'watch') onPick('other', item.id);
+    else if (item.category === 'top') onPick('top', item.id);
+    else if (item.category === 'outerwear') onPick('outerwear', item.id);
+    else if (item.category === 'bottom') onPick('bottom', item.id);
+    else if (item.category === 'shoes') onPick('shoes', item.id);
+    else if (item.category === 'accessory') onPick('accessory', item.id);
+  };
+
+  const tabToSlotMap = { accessory: 'accessory', top: 'top', outerwear: 'outerwear', bottom: 'bottom', shoes: 'shoes', watch: 'other' };
+  const clearSlot = activeSlot || tabToSlotMap[effectiveTab];
+  const showClear = clearSlot && slots[clearSlot];
+
+  return (
+    <div className="builder-picker-col">
+      <div className="filter-bar" style={{ marginBottom: '1rem' }}>
+        {PICKER_TABS.map((t) => (
+          <button key={t.key}
+            className={`filter-chip ${effectiveTab === t.key ? 'active' : ''}`}
+            onClick={() => handleTabClick(t.key)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="picker-grid">
+        {showClear && (
+          <div onClick={() => onClear(clearSlot)} style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            aspectRatio: '1', border: '1.5px dashed var(--border)', cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--danger)'; e.currentTarget.style.color = 'var(--danger)'; }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.5625rem', fontWeight: 700,
+              letterSpacing: '0.12em', color: 'inherit' }}>CLEAR</span>
+          </div>
+        )}
+        {filtered.map((item) => (
+          <div key={item.id} onClick={() => handleItemClick(item)}>
+            <ItemCard item={item} compact />
+          </div>
+        ))}
+        {filtered.length === 0 && !showClear && (
+          <p className="text-muted" style={{ fontSize: '0.6875rem', gridColumn: '1/-1',
+            textAlign: 'center', padding: '2rem', fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
+            NO ITEMS
+          </p>
+        )}
+      </div>
     </div>
   );
 }
 
 export default function OutfitBuilder() {
   const { items, saveOutfit } = useWardrobe();
+  const location = useLocation();
   const [slots, setSlots] = useState({ top: null, bottom: null, shoes: null, outerwear: null, accessory: null, other: null });
   const [activeSlot, setActiveSlot] = useState(null);
   const [outfitName, setOutfitName] = useState('');
 
+  useEffect(() => {
+    const loaded = location.state?.loadOutfit;
+    if (loaded) {
+      setSlots(loaded.slots || {});
+      setOutfitName(loaded.name || '');
+      window.history.replaceState({}, '');
+    }
+  }, [location.state]);
+
   const filledCount = Object.values(slots).filter(Boolean).length;
-
-  const handlePick = (slotKey, itemId) => {
-    setSlots((prev) => ({ ...prev, [slotKey]: itemId }));
-    setActiveSlot(null);
-  };
-
-  const handleClear = (slotKey) => {
-    setSlots((prev) => ({ ...prev, [slotKey]: null }));
-  };
-
-  const handleSlotClick = (slotKey) => {
-    setActiveSlot(activeSlot === slotKey ? null : slotKey);
-  };
-
+  const handlePick = (slotKey, itemId) => { setSlots((p) => ({ ...p, [slotKey]: itemId })); setActiveSlot(null); };
+  const handleClear = (slotKey) => setSlots((p) => ({ ...p, [slotKey]: null }));
+  const handleSlotClick = (slotKey) => setActiveSlot(activeSlot === slotKey ? null : slotKey);
   const handleSave = async () => {
     if (filledCount === 0) return;
     await saveOutfit({ name: outfitName || 'Untitled Outfit', slots });
     setSlots({ top: null, bottom: null, shoes: null, outerwear: null, accessory: null, other: null });
     setOutfitName('');
   };
-
   const getItemById = (id) => items.find((i) => i.id === id);
-
   const getAvailable = (slotKey) => {
     const usedIds = Object.values(slots).filter(Boolean);
-    const cat = SLOT_CONFIG[slotKey].category;
+    const cfg = SLOT_CONFIG[slotKey];
     return items.filter((i) => {
       if (usedIds.includes(i.id)) return false;
-      if (cat && i.category !== cat) return false;
+      if (cfg.category && i.category !== cfg.category) return false;
+      if (cfg.subcategory && i.subcategory !== cfg.subcategory) return false;
       return true;
     });
   };
@@ -179,103 +223,48 @@ export default function OutfitBuilder() {
     <div>
       <div className="page-header">
         <h1>Outfit Builder</h1>
-        <p className="text-muted">Layer pieces on the mannequin to build your fit</p>
+        <p className="text-muted">Build your fit — tap a slot to pick pieces</p>
       </div>
 
       <div className="builder-layout">
-        {/* Left: Mannequin viewer */}
         <div className="builder-mannequin-col">
-          <MannequinViewer
-            slots={slots}
-            getItemById={getItemById}
-            onSlotClick={handleSlotClick}
-            activeSlot={activeSlot}
-          />
+          <FlatLayViewer slots={slots} getItemById={getItemById}
+            onSlotClick={handleSlotClick} activeSlot={activeSlot} />
 
-          {/* Slot chips below mannequin */}
           <div className="builder-slot-chips">
             {Object.entries(SLOT_CONFIG).map(([key, cfg]) => {
               const item = getItemById(slots[key]);
               return (
-                <button
-                  key={key}
+                <button key={key}
                   className={`slot-chip ${activeSlot === key ? 'active' : ''} ${item ? 'filled' : ''}`}
-                  onClick={() => handleSlotClick(key)}
-                >
-                  <span>{cfg.icon}</span>
+                  onClick={() => handleSlotClick(key)}>
                   <span>{item ? item.name : cfg.label}</span>
                   {item && (
-                    <span
-                      className="slot-chip-clear"
-                      onClick={(e) => { e.stopPropagation(); handleClear(key); }}
-                    >
-                      ✕
-                    </span>
+                    <span className="slot-chip-clear"
+                      onClick={(e) => { e.stopPropagation(); handleClear(key); }}>x</span>
                   )}
                 </button>
               );
             })}
           </div>
 
-          {/* Save bar */}
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem', alignItems: 'center' }}>
             <input className="input" type="text" placeholder="Name this outfit..."
               value={outfitName} onChange={(e) => setOutfitName(e.target.value)}
               style={{ flex: 1 }} />
-            <button className="btn btn-primary" onClick={handleSave} disabled={filledCount === 0}>
-              Save Outfit
-            </button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={filledCount === 0}>SAVE</button>
           </div>
         </div>
 
-        {/* Right: Item picker */}
-        <div className="builder-picker-col">
-          {activeSlot ? (
-            <div>
-              <div style={{
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                marginBottom: '1rem',
-              }}>
-                <h3 style={{ fontSize: '0.9375rem' }}>
-                  {SLOT_CONFIG[activeSlot].icon} Pick a {SLOT_CONFIG[activeSlot].label}
-                </h3>
-                <button
-                  className="btn btn-secondary"
-                  style={{ padding: '0.375rem 0.75rem', fontSize: '0.75rem' }}
-                  onClick={() => setActiveSlot(null)}
-                >
-                  Close
-                </button>
-              </div>
-              <div className="picker-grid">
-                {getAvailable(activeSlot).map((item) => (
-                  <div key={item.id} onClick={() => handlePick(activeSlot, item.id)}>
-                    <ItemCard item={item} compact />
-                  </div>
-                ))}
-                {getAvailable(activeSlot).length === 0 && (
-                  <p className="text-muted" style={{ fontSize: '0.875rem', gridColumn: '1/-1', textAlign: 'center', padding: '2rem' }}>
-                    No items match this slot.
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div style={{
-              padding: '2rem', background: 'var(--bg-card)',
-              borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)',
-              textAlign: 'center',
-            }}>
-              <p style={{ fontSize: '0.9375rem', marginBottom: '0.75rem' }}>
-                Click a slot on the mannequin or a chip below to pick items.
-              </p>
-              <p className="text-muted" style={{ fontSize: '0.8125rem' }}>
-                Ask Claude Code for outfit suggestions — e.g.
-                <em> "suggest a casual outfit for warm weather"</em>
-              </p>
-            </div>
-          )}
-        </div>
+        <PickerPanel
+          activeSlot={activeSlot}
+          setActiveSlot={setActiveSlot}
+          items={items}
+          slots={slots}
+          onPick={handlePick}
+          onClear={handleClear}
+          getAvailable={getAvailable}
+        />
       </div>
     </div>
   );

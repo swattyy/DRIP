@@ -279,40 +279,55 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   max-height: 65vh; overflow: auto;
 }
 
-/* ─── Mannequin Viewer ──────────────────────────────────── */
+/* ─── Flat-Lay Viewer ────────────────────────────────────── */
 
-.mannequin-viewer {
-  position: relative; width: 100%; aspect-ratio: 9 / 16;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
-  overflow: hidden;
+.flatlay-viewer {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 0;
+  padding: 1rem 1.5rem 1.5rem;
 }
 
-.mannequin-slot {
+.flatlay-row {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%;
+  position: relative;
+}
+
+.flatlay-slot {
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
+  padding: 0.5rem;
+  transition: all var(--transition);
+  position: relative;
+}
+
+.flatlay-slot:hover { opacity: 0.7; }
+.flatlay-slot.active {
+  outline: 1.5px dashed var(--text-primary);
+  outline-offset: 4px;
+}
+
+.flatlay-slot img {
+  transition: transform var(--transition);
+}
+
+.flatlay-slot:hover img {
+  transform: scale(1.02);
+}
+
+.flatlay-slot-label {
+  font-family: var(--font-mono);
+  font-size: 0.5rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 1.5rem 1rem;
+  border: 1.5px dashed var(--border);
   transition: all var(--transition);
 }
 
-.mannequin-slot:hover { background: rgba(0, 0, 0, 0.02); }
-.mannequin-slot.active {
-  background: rgba(0, 0, 0, 0.04);
-  outline: 1.5px dashed var(--text-primary);
-  outline-offset: -1.5px;
-}
-
-.mannequin-slot-empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  width: 100%; height: 100%; opacity: 0.12; transition: opacity var(--transition);
-}
-
-.mannequin-slot:hover .mannequin-slot-empty { opacity: 0.35; }
-
-.mannequin-slot-icon { font-size: 1rem; }
-.mannequin-slot-label {
-  font-size: 0.4375rem; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.18em; margin-top: 0.1875rem;
-  font-family: var(--font-mono);
+.flatlay-slot:hover .flatlay-slot-label {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
 }
 
 /* ─── Slot Chips ────────────────────────────────────────── */
@@ -336,6 +351,8 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   background: var(--text-primary); border-color: var(--text-primary);
   color: var(--bg-primary);
 }
+.slot-chip.active .slot-chip-clear { color: var(--bg-primary); opacity: 0.6; }
+.slot-chip.active .slot-chip-clear:hover { opacity: 1; }
 .slot-chip.filled { border-color: var(--text-secondary); color: var(--text-primary); }
 
 .slot-chip-clear {

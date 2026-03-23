@@ -355,9 +355,21 @@ app.post('/api/remove-bg-all', async (req, res) => {
   }
 });
 
+// ─── Serve Frontend (production) ────────────────────────────
+
+const DIST_DIR = path.resolve('dist');
+if (existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+  app.get('*', (req, res) => {
+    if (!req.path.startsWith('/api') && !req.path.startsWith('/photos')) {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    }
+  });
+}
+
 // ─── Start ──────────────────────────────────────────────────
 
 app.listen(PORT, () => {
-  console.log(`\n  💧 DRIP server running at http://localhost:${PORT}`);
+  console.log(`\n  D.R.I.P. server running at http://localhost:${PORT}`);
   console.log(`  No API keys needed — Claude Code handles all AI tasks.\n`);
 });

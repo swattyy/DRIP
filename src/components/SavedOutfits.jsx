@@ -1,12 +1,18 @@
+import { useNavigate } from 'react-router-dom';
 import { useWardrobe } from '../hooks/useWardrobe';
 
 export default function SavedOutfits() {
   const { outfits, items, deleteOutfit } = useWardrobe();
+  const navigate = useNavigate();
 
   const getItemById = (id) => items.find((i) => i.id === id);
 
   const getPreviews = (outfit) =>
     Object.values(outfit.slots || {}).filter(Boolean).map(getItemById).filter(Boolean).slice(0, 4);
+
+  const handleOpen = (outfit) => {
+    navigate('/builder', { state: { loadOutfit: outfit } });
+  };
 
   return (
     <div>
@@ -20,7 +26,8 @@ export default function SavedOutfits() {
           {outfits.map((outfit) => {
             const previews = getPreviews(outfit);
             return (
-              <div key={outfit.id} className="card">
+              <div key={outfit.id} className="card" style={{ cursor: 'pointer' }}
+                onClick={() => handleOpen(outfit)}>
                 <div style={{
                   display: 'grid', gridTemplateColumns: '1fr 1fr',
                   aspectRatio: '1', background: 'var(--bg-secondary)', gap: 1,
@@ -44,13 +51,21 @@ export default function SavedOutfits() {
                   })}
                 </div>
                 <div style={{ padding: '0.75rem' }}>
-                  <div style={{ fontWeight: 500, fontSize: '0.875rem' }}>{outfit.name}</div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem' }}>
-                    <span className="text-muted" style={{ fontSize: '0.75rem' }}>
-                      {previews.length} pieces{outfit.preset ? ` · ${outfit.preset}` : ''}
+                  <div style={{
+                    fontFamily: 'var(--font-mono)', fontWeight: 700,
+                    fontSize: '0.625rem', letterSpacing: '0.1em', textTransform: 'uppercase',
+                  }}>{outfit.name}</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.375rem' }}>
+                    <span className="text-muted" style={{
+                      fontSize: '0.5625rem', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
+                    }}>
+                      {previews.length} PIECES
                     </span>
-                    <button onClick={() => deleteOutfit(outfit.id)}
-                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', padding: '0.25rem' }}>Delete</button>
+                    <button onClick={(e) => { e.stopPropagation(); deleteOutfit(outfit.id); }}
+                      style={{
+                        fontSize: '0.5625rem', color: 'var(--danger)', padding: '0.25rem',
+                        fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
+                      }}>DELETE</button>
                   </div>
                 </div>
               </div>
