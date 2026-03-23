@@ -4,18 +4,27 @@ import { useWardrobe } from '../hooks/useWardrobe';
 const CATEGORIES = ['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other'];
 
 export default function ItemDetail({ item, onClose }) {
-  const { updateItem, deleteItem } = useWardrobe();
+  const { updateItem, deleteItem, estimateValue } = useWardrobe();
   const [form, setForm] = useState({ ...item });
   const [saving, setSaving] = useState(false);
+  const [estimating, setEstimating] = useState(false);
 
   const set = (key, val) => setForm((f) => ({ ...f, [key]: val }));
   const setColor = (key, val) => setForm((f) => ({ ...f, colors: { ...f.colors, [key]: val } }));
 
   const handleSave = async () => {
     setSaving(true);
-    try { await updateItem(item.id, form); onClose?.(); }
-    catch (err) { console.error(err); }
-    finally { setSaving(false); }
+    try {
+      await updateItem(item.id, form);
+      // Auto re-estimate value based on updated metadata
+      setEstimating(true);
+      setSaving(false);
+      const updated = await estimateValue(item.id);
+      if (updated) {
+        setForm((f) => ({ ...f, estimatedValue: updated.estimatedValue, valueReason: updated.valueReason }));
+      }
+    } catch (err) { console.error(err); }
+    finally { setSaving(false); setEstimating(false); }
   };
 
   const handleDelete = async () => {
@@ -44,9 +53,73 @@ export default function ItemDetail({ item, onClose }) {
             height: 220, background: 'var(--bg-secondary)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             marginBottom: '1.5rem', padding: '1.5rem',
+            position: 'relative',
           }}>
             <img src={`/${photoSrc}`} alt={form.name}
               style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
+            {item.estimatedValue && (
+              <div style={{
+                position: 'absolute', bottom: '0.5rem', right: '0.5rem',
+                background: 'var(--bg-primary)', padding: '0.25rem 0.5rem',
+                border: '1px solid var(--border)',
+                fontFamily: 'var(--font-mono)', fontSize: '0.875rem',
+                fontWeight: 700, letterSpacing: '0.04em',
+              }}>
+                ${item.estimatedValue}
+              </div>
+            )}
+            {item.brandDomain && (
+              <div style={{
+                position: 'absolute', top: '0.5rem', left: '0.5rem',
+                background: 'var(--bg-primary)', padding: '3px',
+                border: '1px solid var(--border-subtle)',
+                lineHeight: 0,
+              }}>
+                <img
+                  src={`https://www.google.com/s2/favicons?domain=${item.brandDomain}&sz=128`}
+                  alt="" style={{ width: 20, height: 20, objectFit: 'contain' }}
+                  onError={(e) => e.target.style.display = 'none'} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {(form.estimatedValue || estimating) && (
+          <div style={{
+            padding: '0.625rem 0.75rem', marginBottom: '1rem',
+            border: '1px solid var(--border)',
+            background: 'var(--bg-secondary)',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.25rem' }}>
+              <span style={{
+                fontFamily: 'var(--font-mono)', fontSize: '0.5625rem',
+                fontWeight: 700, letterSpacing: '0.12em',
+                textTransform: 'uppercase', color: 'var(--text-muted)',
+              }}>{estimating ? 'RE-ESTIMATING VALUE...' : 'ESTIMATED VALUE'}</span>
+              {!estimating && (
+                <span style={{
+                  fontFamily: 'var(--font-mono)', fontSize: '1rem',
+                  fontWeight: 700,
+                }}>${form.estimatedValue}</span>
+              )}
+              {estimating && <div className="processing-spinner" style={{ width: 14, height: 14, borderWidth: 1.5 }} />}
+            </div>
+            {form.valueReason && !estimating && (
+              <p style={{
+                fontSize: '0.6875rem', color: 'var(--text-secondary)',
+                margin: 0, lineHeight: 1.4,
+              }}>{form.valueReason}</p>
+            )}
+            {form.estimatedYear && !estimating && (
+              <div style={{
+                marginTop: '0.375rem',
+                fontFamily: 'var(--font-mono)', fontSize: '0.5625rem',
+                fontWeight: 700, letterSpacing: '0.1em',
+                textTransform: 'uppercase', color: 'var(--text-muted)',
+              }}>
+                EST. {form.estimatedYear}
+              </div>
+            )}
           </div>
         )}
 
@@ -103,8 +176,8 @@ export default function ItemDetail({ item, onClose }) {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1.5rem' }}>
-          <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-            {saving ? 'SAVING...' : 'SAVE'}
+          <button className="btn btn-primary" onClick={handleSave} disabled={saving || estimating}>
+            {saving ? 'SAVING...' : estimating ? 'RE-ESTIMATING...' : 'SAVE'}
           </button>
           <button className="btn btn-secondary" onClick={onClose}>CANCEL</button>
           <button className="btn btn-secondary" onClick={handleDelete}

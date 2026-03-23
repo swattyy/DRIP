@@ -20,9 +20,9 @@ export function useWardrobe() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchWardrobe = useCallback(async () => {
+  const fetchWardrobe = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await fetch(`${API}/wardrobe`);
       if (!res.ok) throw new Error('Failed to fetch wardrobe');
       const data = await res.json();
@@ -32,9 +32,11 @@ export function useWardrobe() {
     } catch (err) {
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
+
+  const silentRefresh = useCallback(() => fetchWardrobe(true), [fetchWardrobe]);
 
   useEffect(() => { fetchWardrobe(); }, [fetchWardrobe]);
 
@@ -109,6 +111,17 @@ export function useWardrobe() {
     return updated;
   };
 
+  const estimateValue = async (id) => {
+    const res = await fetch(`${API}/estimate-value/${id}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!res.ok) return null;
+    const updated = await res.json();
+    setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+    return updated;
+  };
+
   const randomizeOutfit = async (filters = {}) => {
     const res = await fetch(`${API}/randomize`, {
       method: 'POST',
@@ -143,8 +156,8 @@ export function useWardrobe() {
   return {
     items, outfits, presets, categories, colors,
     loading, error,
-    refresh: fetchWardrobe,
-    addItem, updateItem, deleteItem, analyzeItem,
+    refresh: fetchWardrobe, silentRefresh,
+    addItem, updateItem, deleteItem, analyzeItem, estimateValue,
     saveOutfit, deleteOutfit,
     randomizeOutfit,
     login, logout, isLoggedIn,

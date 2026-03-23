@@ -3,8 +3,9 @@ import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs/promises';
-import { existsSync, mkdirSync } from 'fs';
-import { execFile } from 'child_process';
+import { existsSync, mkdirSync, createReadStream } from 'fs';
+import { execFile, spawn } from 'child_process';
+import { createInterface } from 'readline';
 import { v4 as uuidv4 } from 'uuid';
 import convert from 'heic-convert';
 
@@ -95,17 +96,88 @@ async function convertToJpeg(filePath) {
   return jpegPath;
 }
 
-// ─── Background Removal ────────────────────────────────────
+// ─── Background Removal (persistent BiRefNet worker) ───────
+
+let bgWorker = null;
+let bgWorkerReady = false;
+let bgQueue = [];
+
+function startBgWorker() {
+  const workerPath = path.resolve('server/bg-worker.py');
+  if (!existsSync(workerPath)) {
+    console.log('  bg-worker.py not found, bg removal disabled');
+    return;
+  }
+  bgWorker = spawn('python', [workerPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const rl = createInterface({ input: bgWorker.stdout });
+  rl.on('line', (line) => {
+    try {
+      const msg = JSON.parse(line);
+      if (msg.status === 'ready') {
+        bgWorkerReady = true;
+        console.log('  BiRefNet worker ready');
+        // Process any queued items
+        while (bgQueue.length > 0) {
+          const { orig, proc, resolve, reject } = bgQueue.shift();
+          sendToBgWorker(orig, proc, resolve, reject);
+        }
+      } else if (msg.status === 'ok' || msg.status === 'error') {
+        // Resolve/reject is handled by the pending promise
+        if (bgWorker._pending) {
+          const { resolve, reject } = bgWorker._pending;
+          bgWorker._pending = null;
+          if (msg.status === 'ok') resolve(msg.output);
+          else reject(new Error(msg.error));
+          // Process next in queue
+          if (bgQueue.length > 0) {
+            const next = bgQueue.shift();
+            sendToBgWorker(next.orig, next.proc, next.resolve, next.reject);
+          }
+        }
+      }
+    } catch {}
+  });
+  bgWorker.stderr.on('data', (data) => {
+    const msg = data.toString().trim();
+    if (msg && !msg.includes('FutureWarning') && !msg.includes('UserWarning')) {
+      console.error('  bg-worker:', msg);
+    }
+  });
+  bgWorker.on('close', () => {
+    console.log('  bg-worker exited, restarting...');
+    bgWorkerReady = false;
+    bgWorker = null;
+    setTimeout(startBgWorker, 2000);
+  });
+}
+
+function sendToBgWorker(orig, proc, resolve, reject) {
+  bgWorker._pending = { resolve, reject };
+  bgWorker.stdin.write(JSON.stringify({ input: orig, output: proc }) + '\n');
+}
 
 function removeBackground(originalPath, processedPath) {
   return new Promise((resolve, reject) => {
-    const script = `from rembg import remove; from PIL import Image; out=remove(Image.open(r"${originalPath}")); out.save(r"${processedPath}")`;
-    execFile('python', ['-c', script], { timeout: 120000 }, (err) => {
-      if (err) reject(err);
-      else resolve(processedPath);
-    });
+    if (!bgWorker) {
+      // Fallback: one-shot Python if worker not available
+      const script = `from rembg import remove, new_session; from PIL import Image; s=new_session("birefnet-general"); out=remove(Image.open(r"${originalPath}"), session=s); out.save(r"${processedPath}")`;
+      execFile('python', ['-c', script], { timeout: 180000 }, (err) => {
+        if (err) reject(err);
+        else resolve(processedPath);
+      });
+      return;
+    }
+    if (!bgWorkerReady || bgWorker._pending) {
+      // Queue it
+      bgQueue.push({ orig: originalPath, proc: processedPath, resolve, reject });
+    } else {
+      sendToBgWorker(originalPath, processedPath, resolve, reject);
+    }
   });
 }
+
+// Start the worker on server boot
+startBgWorker();
 
 async function removeBackgroundForItem(item, db) {
   const origFile = path.basename(item.photo.original);
@@ -218,6 +290,7 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
       dateAdded: new Date().toISOString(),
       wearCount: 0,
       lastWorn: null,
+      processingStatus: 'removing-bg',
     };
 
     const db = await readDB();
@@ -229,27 +302,54 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
 
     // Background removal + AI analysis run async — don't block the response
     (async () => {
+      // Step 1: Background removal
       try {
-        await removeBackgroundForItem(item, await readDB());
+        const bgDb = await readDB();
+        await removeBackgroundForItem(bgDb.items.find((i) => i.id === item.id), bgDb);
       } catch (err) {
         console.error(`  Background removal failed for ${finalFilename}:`, err.message);
       }
-      // Auto-analyze with OpenRouter if key is set
+
+      // Step 2: AI analysis (always re-read DB to get latest photo.processed)
       if (OPENROUTER_API_KEY) {
         try {
-          const freshDb = await readDB();
-          const freshItem = freshDb.items.find((i) => i.id === item.id);
-          if (freshItem) {
-            const photoPath = freshItem.photo.processed || freshItem.photo.original;
+          let db2 = await readDB();
+          let it = db2.items.find((i) => i.id === item.id);
+          if (it) {
+            it.processingStatus = 'analyzing';
+            await writeDB(db2);
+
+            const photoPath = it.photo.processed || it.photo.original;
             const analysis = await analyzeItemPhoto(photoPath);
-            const photo = { ...freshItem.photo };
-            Object.assign(freshItem, analysis, { id: freshItem.id, photo, dateAdded: freshItem.dateAdded });
-            await writeDB(freshDb);
-            console.log(`  AI analyzed: ${freshItem.name} (${freshItem.category})`);
+
+            // Re-read AGAIN to preserve any photo paths set by bg removal
+            db2 = await readDB();
+            it = db2.items.find((i) => i.id === item.id);
+            const preservedPhoto = { ...it.photo };
+            const preservedId = it.id;
+            const preservedDate = it.dateAdded;
+            Object.assign(it, analysis);
+            it.id = preservedId;
+            it.photo = preservedPhoto;
+            it.dateAdded = preservedDate;
+            it.processingStatus = null;
+            await writeDB(db2);
+            console.log(`  AI analyzed: ${it.name} (${it.category})`);
           }
         } catch (err) {
           console.error(`  AI analysis failed for ${finalFilename}:`, err.message);
+          try {
+            const db3 = await readDB();
+            const it = db3.items.find((i) => i.id === item.id);
+            if (it) { it.processingStatus = null; await writeDB(db3); }
+          } catch {}
         }
+      } else {
+        try {
+          const db2 = await readDB();
+          const it = db2.items.find((i) => i.id === item.id);
+          if (it) { it.processingStatus = null; await writeDB(db2); }
+        } catch {}
       }
     })();
   } catch (err) {
@@ -449,13 +549,16 @@ async function analyzeItemPhoto(photoPath) {
   "brandDomain": "brand website domain e.g. nike.com, adidas.com, uniqlo.com, carhartt.com — null if brand unknown",
   "season": ["array of: spring, summer, fall, winter"],
   "style": ["array of: casual, work, going-out, athletic, formal, date-night, travel"],
-  "material": "best guess e.g. cotton, denim, leather, polyester, wool, nylon"
+  "material": "best guess e.g. cotton, denim, leather, polyester, wool, nylon",
+  "estimatedValue": "number in USD — estimate current resale/market value based on brand, item type, condition from photo, and typical resale prices on Depop/Grailed/eBay. For unknown brands estimate based on item type. Return just the number, no $ sign.",
+  "valueReason": "1-2 sentence explanation of the price estimate. Mention what platforms/comps you based it on (e.g. 'Similar Carhartt carpenter pants sell for $60-90 on Grailed. Paint splatter adds streetwear value.'). Be specific about the brand's resale market.",
+  "estimatedYear": "estimated year or decade of production based on brand, style, design cues, logo version, tags visible, etc. e.g. '2019', '1990s', 'early 2000s', '2022'. null if truly impossible to estimate."
 }`,
             },
           ],
         },
       ],
-      max_tokens: 500,
+      max_tokens: 800,
     }),
   });
 
@@ -529,6 +632,76 @@ app.post('/api/analyze/:id', async (req, res) => {
   } catch (err) {
     console.error('Analysis error:', err.message);
     res.status(500).json({ error: `Analysis failed: ${err.message}` });
+  }
+});
+
+// Re-estimate value based on current metadata (no photo re-analysis)
+app.post('/api/estimate-value/:id', async (req, res) => {
+  try {
+    if (!OPENROUTER_API_KEY) {
+      return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
+    }
+
+    const db = await readDB();
+    const item = db.items.find((i) => i.id === req.params.id);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'google/gemini-2.0-flash-001',
+        messages: [{
+          role: 'user',
+          content: `Estimate the current resale/market value of this clothing item. Be accurate — research real market prices. Return ONLY valid JSON with no markdown formatting, no code fences.
+
+Item: ${item.name}
+Brand: ${item.brand || 'unknown'}
+Category: ${item.category} / ${item.subcategory || ''}
+Material: ${item.material || 'unknown'}
+Color: ${item.colors?.name || 'unknown'}
+${item.notes ? `Notes: ${item.notes}` : ''}
+
+Pricing guidelines:
+- Check real resale prices on Grailed, Depop, eBay, TheRealReal, StockX
+- For designer/luxury brands (Beams, Stone Island, Undercover, Off-White, etc.) price at their actual luxury resale value, not fast-fashion prices
+- For collaboration pieces (Nike x Undercover, etc.) price at the collab premium, not base brand price
+- For watches, price based on the specific model and brand, not just "digital watch"
+- For Japanese brands (Beams, Kapital, Visvim, etc.) factor in import premium and rarity in western markets
+- If notes mention purchase price, use that as context for current resale value
+- Do not lowball — give realistic market value for items in good condition
+
+Return this exact structure:
+{
+  "estimatedValue": "number in USD, no $ sign",
+  "valueReason": "1-2 sentence explanation citing specific platforms and comparable sold listings",
+  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if unknown"
+}`,
+        }],
+        max_tokens: 300,
+      }),
+    });
+
+    if (!response.ok) throw new Error('OpenRouter API error');
+
+    const data = await response.json();
+    const content = data.choices?.[0]?.message?.content || '';
+    const jsonStr = content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim();
+    const result = JSON.parse(jsonStr);
+
+    item.estimatedValue = result.estimatedValue;
+    item.valueReason = result.valueReason;
+    if (result.estimatedYear) item.estimatedYear = result.estimatedYear;
+    await writeDB(db);
+
+    console.log(`  Value updated: ${item.name} = $${item.estimatedValue}`);
+    res.json(item);
+  } catch (err) {
+    console.error('Value estimation error:', err.message);
+    res.status(500).json({ error: `Value estimation failed: ${err.message}` });
   }
 });
 
