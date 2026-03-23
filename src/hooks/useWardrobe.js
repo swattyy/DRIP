@@ -94,6 +94,21 @@ export function useWardrobe() {
     setOutfits((prev) => prev.filter((o) => o.id !== id));
   };
 
+  const analyzeItem = async (id) => {
+    const res = await fetch(`${API}/analyze/${id}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'Analysis failed');
+    }
+    const updated = await res.json();
+    setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+    return updated;
+  };
+
   const randomizeOutfit = async (filters = {}) => {
     const res = await fetch(`${API}/randomize`, {
       method: 'POST',
@@ -129,7 +144,7 @@ export function useWardrobe() {
     items, outfits, presets, categories, colors,
     loading, error,
     refresh: fetchWardrobe,
-    addItem, updateItem, deleteItem,
+    addItem, updateItem, deleteItem, analyzeItem,
     saveOutfit, deleteOutfit,
     randomizeOutfit,
     login, logout, isLoggedIn,
