@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useWardrobe } from '../hooks/useWardrobe';
+import { photoUrl } from '../utils/photoUrl';
 
 export default function SavedOutfits() {
   const { outfits, items, deleteOutfit } = useWardrobe();
@@ -40,7 +41,7 @@ export default function SavedOutfits() {
                         padding: '0.5rem', background: 'var(--bg-secondary)',
                       }}>
                         {item ? (
-                          <img src={`/${item.photo?.processed || item.photo?.original}`} alt={item.name}
+                          <img src={photoUrl(item.photo?.processed || item.photo?.original)} alt={item.name}
                             style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }}
                             onError={(e) => { e.target.style.display = 'none'; }} />
                         ) : (

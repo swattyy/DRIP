@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
+import { photoUrl } from '../utils/photoUrl';
 
 const CATEGORIES = ['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other'];
 
@@ -55,7 +56,7 @@ export default function ItemDetail({ item, onClose }) {
             marginBottom: '1.5rem', padding: '1.5rem',
             position: 'relative',
           }}>
-            <img src={`/${photoSrc}`} alt={form.name}
+            <img src={photoUrl(photoSrc)} alt={form.name}
               style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
             {item.estimatedValue && (
               <div style={{

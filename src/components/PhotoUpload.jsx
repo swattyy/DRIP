@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
+import { photoUrl } from '../utils/photoUrl';
 
 function BrandLogo({ domain, size = 16 }) {
   const [failed, setFailed] = useState(false);
@@ -61,7 +62,7 @@ function AnalysisCard({ item, onSave }) {
   if (editing) {
     return (
       <div style={{ display: 'flex', gap: '1rem', padding: '0.75rem', border: '1px solid var(--border)' }}>
-        <img src={`/${item.photo.processed || item.photo.original}`} alt={item.name}
+        <img src={photoUrl(item.photo.processed || item.photo.original)} alt={item.name}
           style={{ width: '80px', height: '80px', objectFit: 'contain', flexShrink: 0 }} />
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.375rem 0.75rem' }}>
           <div style={{ gridColumn: '1 / -1' }}>
@@ -132,7 +133,7 @@ function AnalysisCard({ item, onSave }) {
 
   return (
     <div style={{ display: 'flex', gap: '1rem', padding: '0.75rem', border: '1px solid var(--border)' }}>
-      <img src={`/${item.photo.processed || item.photo.original}`} alt={item.name}
+      <img src={photoUrl(item.photo.processed || item.photo.original)} alt={item.name}
         style={{ width: '64px', height: '64px', objectFit: 'contain', flexShrink: 0 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{

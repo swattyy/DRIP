@@ -3,6 +3,7 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+.env
 
 # Uncomment these to exclude photos from git:
 # photos/originals/*.jpg

@@ -1,45 +1,97 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs/promises';
-import { existsSync, mkdirSync, createReadStream } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import { execFile, spawn } from 'child_process';
 import { createInterface } from 'readline';
 import { v4 as uuidv4 } from 'uuid';
 import convert from 'heic-convert';
+import { createClient } from '@supabase/supabase-js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
-const DATA_FILE = path.resolve('data/wardrobe.json');
-const PHOTOS_DIR = path.resolve('photos');
 
-// Ensure directories exist
-['data', 'photos/originals', 'photos/processed'].forEach((dir) => {
+// ─── Supabase ──────────────────────────────────────────────
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_ANON_KEY
+);
+
+const STORAGE_URL = `${process.env.SUPABASE_URL}/storage/v1/object/public/photos`;
+
+// ─── Local dirs (still needed for temp upload + bg removal) ─
+['photos/originals', 'photos/processed'].forEach((dir) => {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 });
 
-// Initialize wardrobe.json if missing
-if (!existsSync(DATA_FILE)) {
-  await fs.writeFile(
-    DATA_FILE,
-    JSON.stringify(
-      {
-        items: [],
-        outfits: [],
-        presets: ['casual', 'work', 'going-out', 'athletic', 'formal', 'date-night', 'travel'],
-        meta: { lastUpdated: null, totalItems: 0 },
-      },
-      null,
-      2
-    )
-  );
+// ─── Helpers: DB row <-> client format ──────────────────────
+
+function toClientFormat(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    subcategory: row.subcategory,
+    colors: { primary: row.color_primary, secondary: row.color_secondary, name: row.color_name },
+    brand: row.brand,
+    brandDomain: row.brand_domain,
+    season: row.season,
+    style: row.style,
+    material: row.material,
+    location: row.location,
+    notes: row.notes,
+    photo: {
+      original: row.photo_original ? `${STORAGE_URL}/${row.photo_original}` : null,
+      processed: row.photo_processed ? `${STORAGE_URL}/${row.photo_processed}` : null,
+    },
+    nfcTagId: row.nfc_tag_id,
+    tags: row.tags,
+    estimatedValue: row.estimated_value,
+    valueReason: row.value_reason,
+    estimatedYear: row.estimated_year,
+    wearCount: row.wear_count,
+    lastWorn: row.last_worn,
+    processingStatus: row.processing_status,
+    dateAdded: row.date_added,
+  };
 }
 
-// Middleware
+function toDbFormat(body) {
+  const row = {};
+  if (body.name !== undefined) row.name = body.name;
+  if (body.category !== undefined) row.category = body.category;
+  if (body.subcategory !== undefined) row.subcategory = body.subcategory;
+  if (body.colors) {
+    if (body.colors.primary !== undefined) row.color_primary = body.colors.primary;
+    if (body.colors.secondary !== undefined) row.color_secondary = body.colors.secondary;
+    if (body.colors.name !== undefined) row.color_name = body.colors.name;
+  }
+  if (body.brand !== undefined) row.brand = body.brand;
+  if (body.brandDomain !== undefined) row.brand_domain = body.brandDomain;
+  if (body.season !== undefined) row.season = body.season;
+  if (body.style !== undefined) row.style = body.style;
+  if (body.material !== undefined) row.material = body.material;
+  if (body.location !== undefined) row.location = body.location;
+  if (body.notes !== undefined) row.notes = body.notes;
+  if (body.nfcTagId !== undefined) row.nfc_tag_id = body.nfcTagId;
+  if (body.tags !== undefined) row.tags = body.tags;
+  if (body.estimatedValue !== undefined) row.estimated_value = body.estimatedValue;
+  if (body.valueReason !== undefined) row.value_reason = body.valueReason;
+  if (body.estimatedYear !== undefined) row.estimated_year = body.estimatedYear;
+  if (body.wearCount !== undefined) row.wear_count = body.wearCount;
+  if (body.lastWorn !== undefined) row.last_worn = body.lastWorn;
+  if (body.processingStatus !== undefined) row.processing_status = body.processingStatus;
+  return row;
+}
+
+// ─── Middleware ─────────────────────────────────────────────
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
-app.use('/photos', express.static(PHOTOS_DIR));
+// Keep local photo serving as fallback
+app.use('/photos', express.static(path.resolve('photos')));
 
 // ─── Auth ──────────────────────────────────────────────────
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '<retired-password>';
@@ -52,24 +104,18 @@ app.post('/api/login', (req, res) => {
   }
 });
 
-// Protect mutating endpoints — GET is always public
 function requireAuth(req, res, next) {
   if (req.method === 'GET') return next();
-  // Skip auth for login endpoint
   if (req.path === '/api/login') return next();
-  // No password set = no auth required (local dev)
   if (!process.env.ADMIN_PASSWORD) return next();
-
   const token = req.headers.authorization?.replace('Bearer ', '');
-  if (token && Buffer.from(token, 'base64').toString() === ADMIN_PASSWORD) {
-    return next();
-  }
+  if (token && Buffer.from(token, 'base64').toString() === ADMIN_PASSWORD) return next();
   res.status(401).json({ error: 'Login required' });
 }
 
 app.use('/api', requireAuth);
 
-// Multer for photo uploads (save to temp, then convert if needed)
+// ─── Multer ────────────────────────────────────────────────
 const storage = multer.diskStorage({
   destination: 'photos/originals/',
   filename: (req, file, cb) => {
@@ -85,15 +131,22 @@ async function convertToJpeg(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   if (!HEIC_EXTS.includes(ext)) return filePath;
   const inputBuffer = await fs.readFile(filePath);
-  const outputBuffer = await convert({
-    buffer: inputBuffer,
-    format: 'JPEG',
-    quality: 0.9,
-  });
+  const outputBuffer = await convert({ buffer: inputBuffer, format: 'JPEG', quality: 0.9 });
   const jpegPath = filePath.replace(/\.[^.]+$/, '.jpg');
   await fs.writeFile(jpegPath, Buffer.from(outputBuffer));
   await fs.unlink(filePath);
   return jpegPath;
+}
+
+// ─── Upload to Supabase Storage ────────────────────────────
+
+async function uploadToStorage(localPath, storagePath) {
+  const fileBuffer = await fs.readFile(localPath);
+  const ext = path.extname(localPath).toLowerCase();
+  const contentType = ext === '.png' ? 'image/png' : 'image/jpeg';
+  const { error } = await supabase.storage.from('photos').upload(storagePath, fileBuffer, { contentType, upsert: true });
+  if (error) console.error(`  Storage upload failed ${storagePath}:`, error.message);
+  return error ? null : storagePath;
 }
 
 // ─── Background Removal (persistent BiRefNet worker) ───────
@@ -116,19 +169,16 @@ function startBgWorker() {
       if (msg.status === 'ready') {
         bgWorkerReady = true;
         console.log('  BiRefNet worker ready');
-        // Process any queued items
         while (bgQueue.length > 0) {
           const { orig, proc, resolve, reject } = bgQueue.shift();
           sendToBgWorker(orig, proc, resolve, reject);
         }
       } else if (msg.status === 'ok' || msg.status === 'error') {
-        // Resolve/reject is handled by the pending promise
         if (bgWorker._pending) {
           const { resolve, reject } = bgWorker._pending;
           bgWorker._pending = null;
           if (msg.status === 'ok') resolve(msg.output);
           else reject(new Error(msg.error));
-          // Process next in queue
           if (bgQueue.length > 0) {
             const next = bgQueue.shift();
             sendToBgWorker(next.orig, next.proc, next.resolve, next.reject);
@@ -159,16 +209,13 @@ function sendToBgWorker(orig, proc, resolve, reject) {
 function removeBackground(originalPath, processedPath) {
   return new Promise((resolve, reject) => {
     if (!bgWorker) {
-      // Fallback: one-shot Python if worker not available
       const script = `from rembg import remove, new_session; from PIL import Image; s=new_session("birefnet-general"); out=remove(Image.open(r"${originalPath}"), session=s); out.save(r"${processedPath}")`;
       execFile('python', ['-c', script], { timeout: 180000 }, (err) => {
-        if (err) reject(err);
-        else resolve(processedPath);
+        if (err) reject(err); else resolve(processedPath);
       });
       return;
     }
     if (!bgWorkerReady || bgWorker._pending) {
-      // Queue it
       bgQueue.push({ orig: originalPath, proc: processedPath, resolve, reject });
     } else {
       sendToBgWorker(originalPath, processedPath, resolve, reject);
@@ -176,41 +223,24 @@ function removeBackground(originalPath, processedPath) {
   });
 }
 
-// Start the worker on server boot
 startBgWorker();
-
-async function removeBackgroundForItem(item, db) {
-  const origFile = path.basename(item.photo.original);
-  const procFile = origFile.replace(/\.[^.]+$/, '.png');
-  const originalPath = path.resolve('photos/originals', origFile);
-  const processedPath = path.resolve('photos/processed', procFile);
-
-  await removeBackground(originalPath, processedPath);
-  item.photo.processed = `photos/processed/${procFile}`;
-  await writeDB(db);
-  console.log(`  ✂ Background removed: ${item.name} → ${procFile}`);
-}
-
-// ─── Helpers ────────────────────────────────────────────────
-
-async function readDB() {
-  const raw = await fs.readFile(DATA_FILE, 'utf-8');
-  return JSON.parse(raw);
-}
-
-async function writeDB(data) {
-  data.meta.lastUpdated = new Date().toISOString();
-  data.meta.totalItems = data.items.length;
-  await fs.writeFile(DATA_FILE, JSON.stringify(data, null, 2));
-}
 
 // ─── Routes: Wardrobe ───────────────────────────────────────
 
 app.get('/api/wardrobe', async (req, res) => {
   try {
-    const db = await readDB();
-    res.json(db);
+    const { data: items, error: iErr } = await supabase.from('items').select('*').order('date_added', { ascending: false });
+    const { data: outfits, error: oErr } = await supabase.from('outfits').select('*').order('date_created', { ascending: false });
+    if (iErr || oErr) throw new Error(iErr?.message || oErr?.message);
+
+    res.json({
+      items: (items || []).map(toClientFormat),
+      outfits: (outfits || []).map((o) => ({ ...o, dateCreated: o.date_created })),
+      presets: ['casual', 'work', 'going-out', 'athletic', 'formal', 'date-night', 'travel'],
+      meta: { lastUpdated: new Date().toISOString(), totalItems: items?.length || 0 },
+    });
   } catch (err) {
+    console.error('Wardrobe fetch error:', err.message);
     res.status(500).json({ error: 'Failed to read wardrobe data' });
   }
 });
@@ -219,22 +249,14 @@ app.get('/api/wardrobe', async (req, res) => {
 
 app.get('/api/items', async (req, res) => {
   try {
-    const db = await readDB();
-    const { category, color, season, style, search } = req.query;
-    let items = db.items;
-    if (category) items = items.filter((i) => i.category === category);
-    if (color) items = items.filter((i) => i.colors?.name?.toLowerCase().includes(color.toLowerCase()));
-    if (season) items = items.filter((i) => i.season?.includes(season));
-    if (style) items = items.filter((i) => i.style?.includes(style));
-    if (search) {
-      const q = search.toLowerCase();
-      items = items.filter((i) =>
-        i.name?.toLowerCase().includes(q) ||
-        i.brand?.toLowerCase().includes(q) ||
-        i.category?.toLowerCase().includes(q)
-      );
-    }
-    res.json(items);
+    let query = supabase.from('items').select('*').order('date_added', { ascending: false });
+    const { category, search } = req.query;
+    if (category) query = query.eq('category', category);
+    if (search) query = query.or(`name.ilike.%${search}%,brand.ilike.%${search}%,category.ilike.%${search}%`);
+
+    const { data, error } = await query;
+    if (error) throw error;
+    res.json((data || []).map(toClientFormat));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch items' });
   }
@@ -242,114 +264,102 @@ app.get('/api/items', async (req, res) => {
 
 app.get('/api/items/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const item = db.items.find((i) => i.id === req.params.id);
-    if (!item) return res.status(404).json({ error: 'Item not found' });
-    res.json(item);
+    const { data, error } = await supabase.from('items').select('*').eq('id', req.params.id).single();
+    if (error || !data) return res.status(404).json({ error: 'Item not found' });
+    res.json(toClientFormat(data));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch item' });
   }
 });
 
-// Upload photo — saves file and creates a skeleton item.
-// Metadata (name, category, colors, etc.) gets filled in later
-// by Claude Code when the human asks for batch analysis.
 app.post('/api/items', upload.single('photo'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No photo uploaded' });
 
-    // Convert HEIC/HEIF to JPEG
     const originalPath = path.resolve(req.file.destination, req.file.filename);
     const finalPath = await convertToJpeg(originalPath);
     const finalFilename = path.basename(finalPath);
 
-    // Parse any metadata sent along with the upload
     let metadata = {};
     if (req.body?.metadata) {
       try { metadata = JSON.parse(req.body.metadata); } catch {}
     }
 
-    const item = {
-      id: uuidv4(),
+    // Upload original to Supabase Storage
+    const origStoragePath = `originals/${finalFilename}`;
+    await uploadToStorage(finalPath, origStoragePath);
+
+    const id = uuidv4();
+    const row = {
+      id,
       name: metadata.name || req.body?.name || 'Unanalyzed Item',
       category: metadata.category || req.body?.category || 'other',
       subcategory: metadata.subcategory || null,
-      colors: metadata.colors || { primary: '#888888', secondary: null, name: 'unknown' },
+      color_primary: metadata.colors?.primary || '#888888',
+      color_secondary: metadata.colors?.secondary || null,
+      color_name: metadata.colors?.name || 'unknown',
       brand: metadata.brand || null,
       season: metadata.season || ['spring', 'summer', 'fall', 'winter'],
       style: metadata.style || [],
       material: metadata.material || null,
       location: req.body?.location || '',
       notes: req.body?.notes || '',
-      photo: {
-        original: `photos/originals/${finalFilename}`,
-        processed: null,
-      },
-      nfcTagId: req.body?.nfcTagId || null,
+      photo_original: origStoragePath,
+      photo_processed: null,
+      nfc_tag_id: req.body?.nfcTagId || null,
       tags: [],
-      dateAdded: new Date().toISOString(),
-      wearCount: 0,
-      lastWorn: null,
-      processingStatus: 'removing-bg',
+      processing_status: 'removing-bg',
     };
 
-    const db = await readDB();
-    db.items.push(item);
-    await writeDB(db);
+    const { data, error } = await supabase.from('items').insert(row).select().single();
+    if (error) throw error;
 
-    console.log(`  + Added: ${item.name} (${item.category}) — ${finalFilename}`);
-    res.status(201).json(item);
+    const clientItem = toClientFormat(data);
+    console.log(`  + Added: ${clientItem.name} (${clientItem.category}) — ${finalFilename}`);
+    res.status(201).json(clientItem);
 
-    // Background removal + AI analysis run async — don't block the response
+    // Background removal + AI analysis async
     (async () => {
+      const procFile = finalFilename.replace(/\.[^.]+$/, '.png');
+      const processedLocalPath = path.resolve('photos/processed', procFile);
+
       // Step 1: Background removal
       try {
-        const bgDb = await readDB();
-        await removeBackgroundForItem(bgDb.items.find((i) => i.id === item.id), bgDb);
+        await removeBackground(finalPath, processedLocalPath);
+        // Upload processed to Supabase Storage
+        const procStoragePath = `processed/${procFile}`;
+        await uploadToStorage(processedLocalPath, procStoragePath);
+        await supabase.from('items').update({ photo_processed: procStoragePath }).eq('id', id);
+        console.log(`  BG removed: ${finalFilename} -> ${procFile}`);
       } catch (err) {
-        console.error(`  Background removal failed for ${finalFilename}:`, err.message);
+        console.error(`  BG removal failed for ${finalFilename}:`, err.message);
       }
 
-      // Step 2: AI analysis (always re-read DB to get latest photo.processed)
+      // Step 2: AI analysis
       if (OPENROUTER_API_KEY) {
         try {
-          let db2 = await readDB();
-          let it = db2.items.find((i) => i.id === item.id);
-          if (it) {
-            it.processingStatus = 'analyzing';
-            await writeDB(db2);
+          await supabase.from('items').update({ processing_status: 'analyzing' }).eq('id', id);
 
-            const photoPath = it.photo.processed || it.photo.original;
-            const analysis = await analyzeItemPhoto(photoPath);
+          // Re-read to get latest photo paths
+          const { data: freshItem } = await supabase.from('items').select('*').eq('id', id).single();
+          const photoLocalPath = existsSync(processedLocalPath) ? processedLocalPath : finalPath;
+          const analysis = await analyzeItemPhoto(photoLocalPath);
 
-            // Re-read AGAIN to preserve any photo paths set by bg removal
-            db2 = await readDB();
-            it = db2.items.find((i) => i.id === item.id);
-            const preservedPhoto = { ...it.photo };
-            const preservedId = it.id;
-            const preservedDate = it.dateAdded;
-            Object.assign(it, analysis);
-            it.id = preservedId;
-            it.photo = preservedPhoto;
-            it.dateAdded = preservedDate;
-            it.processingStatus = null;
-            await writeDB(db2);
-            console.log(`  AI analyzed: ${it.name} (${it.category})`);
-          }
+          const analysisDb = toDbFormat(analysis);
+          analysisDb.processing_status = null;
+          if (analysis.brandDomain) analysisDb.brand_domain = analysis.brandDomain;
+          if (analysis.estimatedValue) analysisDb.estimated_value = Number(analysis.estimatedValue);
+          if (analysis.valueReason) analysisDb.value_reason = analysis.valueReason;
+          if (analysis.estimatedYear) analysisDb.estimated_year = analysis.estimatedYear;
+
+          await supabase.from('items').update(analysisDb).eq('id', id);
+          console.log(`  AI analyzed: ${analysis.name} (${analysis.category})`);
         } catch (err) {
           console.error(`  AI analysis failed for ${finalFilename}:`, err.message);
-          try {
-            const db3 = await readDB();
-            const it = db3.items.find((i) => i.id === item.id);
-            if (it) { it.processingStatus = null; await writeDB(db3); }
-          } catch {}
+          await supabase.from('items').update({ processing_status: null }).eq('id', id);
         }
       } else {
-        try {
-          const db2 = await readDB();
-          const it = db2.items.find((i) => i.id === item.id);
-          if (it) { it.processingStatus = null; await writeDB(db2); }
-        } catch {}
+        await supabase.from('items').update({ processing_status: null }).eq('id', id);
       }
     })();
   } catch (err) {
@@ -360,13 +370,10 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
 
 app.put('/api/items/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const idx = db.items.findIndex((i) => i.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Item not found' });
-    // Merge updates but preserve id and photo paths
-    db.items[idx] = { ...db.items[idx], ...req.body, id: req.params.id };
-    await writeDB(db);
-    res.json(db.items[idx]);
+    const updates = toDbFormat(req.body);
+    const { data, error } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
+    if (error || !data) return res.status(404).json({ error: 'Item not found' });
+    res.json(toClientFormat(data));
   } catch (err) {
     res.status(500).json({ error: 'Failed to update item' });
   }
@@ -374,18 +381,14 @@ app.put('/api/items/:id', async (req, res) => {
 
 app.delete('/api/items/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const idx = db.items.findIndex((i) => i.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Item not found' });
-    const [removed] = db.items.splice(idx, 1);
-    // Clean up photo files
-    try {
-      if (removed.photo?.original) await fs.unlink(path.resolve(removed.photo.original));
-    } catch {}
-    try {
-      if (removed.photo?.processed) await fs.unlink(path.resolve(removed.photo.processed));
-    } catch {}
-    await writeDB(db);
+    // Get item to delete storage files
+    const { data: item } = await supabase.from('items').select('photo_original, photo_processed').eq('id', req.params.id).single();
+    if (item) {
+      if (item.photo_original) await supabase.storage.from('photos').remove([item.photo_original]);
+      if (item.photo_processed) await supabase.storage.from('photos').remove([item.photo_processed]);
+    }
+    const { error } = await supabase.from('items').delete().eq('id', req.params.id);
+    if (error) throw error;
     res.json({ message: 'Item deleted', id: req.params.id });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete item' });
@@ -396,8 +399,9 @@ app.delete('/api/items/:id', async (req, res) => {
 
 app.get('/api/outfits', async (req, res) => {
   try {
-    const db = await readDB();
-    res.json(db.outfits);
+    const { data, error } = await supabase.from('outfits').select('*').order('date_created', { ascending: false });
+    if (error) throw error;
+    res.json((data || []).map((o) => ({ ...o, dateCreated: o.date_created })));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch outfits' });
   }
@@ -405,18 +409,15 @@ app.get('/api/outfits', async (req, res) => {
 
 app.post('/api/outfits', async (req, res) => {
   try {
-    const outfit = {
-      id: uuidv4(),
+    const row = {
       name: req.body.name || 'Untitled Outfit',
       preset: req.body.preset || null,
       slots: req.body.slots || {},
-      dateCreated: new Date().toISOString(),
       favorite: req.body.favorite || false,
     };
-    const db = await readDB();
-    db.outfits.push(outfit);
-    await writeDB(db);
-    res.status(201).json(outfit);
+    const { data, error } = await supabase.from('outfits').insert(row).select().single();
+    if (error) throw error;
+    res.status(201).json({ ...data, dateCreated: data.date_created });
   } catch (err) {
     res.status(500).json({ error: 'Failed to save outfit' });
   }
@@ -424,12 +425,14 @@ app.post('/api/outfits', async (req, res) => {
 
 app.put('/api/outfits/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const idx = db.outfits.findIndex((o) => o.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Outfit not found' });
-    db.outfits[idx] = { ...db.outfits[idx], ...req.body, id: req.params.id };
-    await writeDB(db);
-    res.json(db.outfits[idx]);
+    const updates = {};
+    if (req.body.name !== undefined) updates.name = req.body.name;
+    if (req.body.preset !== undefined) updates.preset = req.body.preset;
+    if (req.body.slots !== undefined) updates.slots = req.body.slots;
+    if (req.body.favorite !== undefined) updates.favorite = req.body.favorite;
+    const { data, error } = await supabase.from('outfits').update(updates).eq('id', req.params.id).select().single();
+    if (error || !data) return res.status(404).json({ error: 'Outfit not found' });
+    res.json({ ...data, dateCreated: data.date_created });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update outfit' });
   }
@@ -437,11 +440,8 @@ app.put('/api/outfits/:id', async (req, res) => {
 
 app.delete('/api/outfits/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const idx = db.outfits.findIndex((o) => o.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Outfit not found' });
-    db.outfits.splice(idx, 1);
-    await writeDB(db);
+    const { error } = await supabase.from('outfits').delete().eq('id', req.params.id);
+    if (error) throw error;
     res.json({ message: 'Outfit deleted', id: req.params.id });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete outfit' });
@@ -453,22 +453,19 @@ app.delete('/api/outfits/:id', async (req, res) => {
 app.post('/api/randomize', async (req, res) => {
   try {
     const { preset, season, categories } = req.body;
-    const db = await readDB();
-    let pool = [...db.items];
-
+    const { data: allItems } = await supabase.from('items').select('id, category, season, style');
+    let pool = allItems || [];
     if (season) pool = pool.filter((i) => i.season?.includes(season));
     if (preset) pool = pool.filter((i) => i.style?.includes(preset));
 
     const slots = categories || ['top', 'bottom', 'shoes'];
     const outfit = {};
-
     for (const slot of slots) {
       const candidates = pool.filter((i) => i.category === slot);
       if (candidates.length > 0) {
         outfit[slot] = candidates[Math.floor(Math.random() * candidates.length)].id;
       }
     }
-
     res.json({ slots: outfit });
   } catch (err) {
     res.status(500).json({ error: 'Failed to randomize outfit' });
@@ -479,28 +476,26 @@ app.post('/api/randomize', async (req, res) => {
 
 app.post('/api/remove-bg/:id', async (req, res) => {
   try {
-    const db = await readDB();
-    const item = db.items.find((i) => i.id === req.params.id);
+    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
     if (!item) return res.status(404).json({ error: 'Item not found' });
-    await removeBackgroundForItem(item, db);
-    res.json(item);
+    // Download original from storage, process locally, re-upload
+    const origFilename = path.basename(item.photo_original);
+    const localOrig = path.resolve('photos/originals', origFilename);
+    if (!existsSync(localOrig)) {
+      const { data: blob } = await supabase.storage.from('photos').download(item.photo_original);
+      await fs.writeFile(localOrig, Buffer.from(await blob.arrayBuffer()));
+    }
+    const procFile = origFilename.replace(/\.[^.]+$/, '.png');
+    const localProc = path.resolve('photos/processed', procFile);
+    await removeBackground(localOrig, localProc);
+    const procStoragePath = `processed/${procFile}`;
+    await uploadToStorage(localProc, procStoragePath);
+    await supabase.from('items').update({ photo_processed: procStoragePath }).eq('id', req.params.id);
+    const { data: updated } = await supabase.from('items').select('*').eq('id', req.params.id).single();
+    res.json(toClientFormat(updated));
   } catch (err) {
     console.error('Background removal error:', err);
     res.status(500).json({ error: 'Background removal failed' });
-  }
-});
-
-app.post('/api/remove-bg-all', async (req, res) => {
-  try {
-    const db = await readDB();
-    const unprocessed = db.items.filter((i) => !i.photo?.processed);
-    res.json({ message: `Processing ${unprocessed.length} items in background` });
-    for (const item of unprocessed) {
-      try { await removeBackgroundForItem(item, await readDB()); }
-      catch (err) { console.error(`  ⚠ Failed: ${item.name}`, err.message); }
-    }
-  } catch (err) {
-    res.status(500).json({ error: 'Batch processing failed' });
   }
 });
 
@@ -525,212 +520,146 @@ async function analyzeItemPhoto(photoPath) {
     },
     body: JSON.stringify({
       model: 'google/gemini-2.0-flash-001',
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'image_url',
-              image_url: { url: `data:${mimeType};base64,${base64Image}` },
-            },
-            {
-              type: 'text',
-              text: `Analyze this clothing item photo. Return ONLY valid JSON with no markdown formatting, no code fences. Use this exact structure:
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } },
+          { type: 'text', text: `Analyze this clothing item photo. Return ONLY valid JSON with no markdown formatting, no code fences. Use this exact structure:
 {
   "name": "short descriptive name e.g. Black Slim Jeans",
   "category": "one of: top, bottom, dress, outerwear, shoes, accessory, underwear, swimwear, activewear, other",
   "subcategory": "specific type e.g. t-shirt, jeans, sneakers, hat, watch, hoodie, jacket, shorts, polo, button-down, bomber, parka, boots, sandals, cap, beanie",
-  "colors": {
-    "primary": "#hex",
-    "secondary": "#hex or null",
-    "name": "color name e.g. black, navy, olive"
-  },
+  "colors": { "primary": "#hex", "secondary": "#hex or null", "name": "color name e.g. black, navy, olive" },
   "brand": "brand name if visible, otherwise null",
-  "brandDomain": "brand website domain e.g. nike.com, adidas.com, uniqlo.com, carhartt.com — null if brand unknown",
+  "brandDomain": "brand website domain e.g. nike.com, adidas.com — null if brand unknown",
   "season": ["array of: spring, summer, fall, winter"],
   "style": ["array of: casual, work, going-out, athletic, formal, date-night, travel"],
   "material": "best guess e.g. cotton, denim, leather, polyester, wool, nylon",
-  "estimatedValue": "number in USD — estimate current resale/market value based on brand, item type, condition from photo, and typical resale prices on Depop/Grailed/eBay. For unknown brands estimate based on item type. Return just the number, no $ sign.",
-  "valueReason": "1-2 sentence explanation of the price estimate. Mention what platforms/comps you based it on (e.g. 'Similar Carhartt carpenter pants sell for $60-90 on Grailed. Paint splatter adds streetwear value.'). Be specific about the brand's resale market.",
-  "estimatedYear": "estimated year or decade of production based on brand, style, design cues, logo version, tags visible, etc. e.g. '2019', '1990s', 'early 2000s', '2022'. null if truly impossible to estimate."
-}`,
-            },
-          ],
-        },
-      ],
+  "estimatedValue": "number in USD, no $ sign",
+  "valueReason": "1-2 sentence explanation citing specific platforms and comparable sold listings",
+  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if truly impossible to estimate."
+}` },
+        ],
+      }],
       max_tokens: 800,
     }),
   });
 
-  if (!response.ok) {
-    const err = await response.text();
-    throw new Error(`OpenRouter API error: ${response.status} ${err}`);
-  }
-
+  if (!response.ok) throw new Error(`OpenRouter API error: ${response.status}`);
   const data = await response.json();
   const content = data.choices?.[0]?.message?.content || '';
-
-  // Parse JSON from response — strip code fences if model includes them
   const jsonStr = content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim();
   const result = JSON.parse(jsonStr);
 
-  // Auto-fill brandDomain if the AI didn't return one
   if (result.brand && !result.brandDomain) {
     const KNOWN_DOMAINS = {
-      'nike': 'nike.com', 'adidas': 'adidas.com', 'puma': 'puma.com',
-      'new balance': 'newbalance.com', 'converse': 'converse.com', 'vans': 'vans.com',
-      'reebok': 'reebok.com', 'asics': 'asics.com', 'under armour': 'underarmour.com',
-      'jordan': 'nike.com', 'air jordan': 'nike.com',
-      'uniqlo': 'uniqlo.com', 'zara': 'zara.com', 'h&m': 'hm.com',
-      'gap': 'gap.com', 'old navy': 'oldnavy.gap.com', 'banana republic': 'bananarepublic.gap.com',
-      'levis': 'levi.com', "levi's": 'levi.com', 'wrangler': 'wrangler.com',
-      'carhartt': 'carhartt.com', 'dickies': 'dickies.com',
-      'ralph lauren': 'ralphlauren.com', 'polo': 'ralphlauren.com',
-      'tommy hilfiger': 'tommy.com', 'calvin klein': 'calvinklein.com',
-      'gucci': 'gucci.com', 'louis vuitton': 'louisvuitton.com', 'prada': 'prada.com',
-      'burberry': 'burberry.com', 'versace': 'versace.com', 'balenciaga': 'balenciaga.com',
-      'off-white': 'off---white.com', 'supreme': 'supremenewyork.com',
-      'stussy': 'stussy.com', 'bape': 'bape.com', 'kith': 'kith.com',
-      'fear of god': 'fearofgod.com', 'essentials': 'fearofgod.com',
-      'yeezy': 'yeezy.com', 'stampd': 'stampd.com',
-      'champion': 'champion.com', 'the north face': 'thenorthface.com',
-      'patagonia': 'patagonia.com', 'columbia': 'columbia.com',
-      'timberland': 'timberland.com', 'dr. martens': 'drmartens.com',
-      'birkenstock': 'birkenstock.com', 'crocs': 'crocs.com',
-      'hoka': 'hoka.com', 'on': 'on.com', 'salomon': 'salomon.com',
-      'arc\'teryx': 'arcteryx.com', 'lululemon': 'lululemon.com',
-      'rolex': 'rolex.com', 'casio': 'casio.com', 'seiko': 'seikowatches.com',
-      'apple': 'apple.com', 'g-shock': 'gshock.com',
+      'nike': 'nike.com', 'adidas': 'adidas.com', 'vans': 'vans.com',
+      'casio': 'casio.com', 'diesel': 'diesel.com', 'wrangler': 'wrangler.com',
+      'the north face': 'thenorthface.com', 'stone island': 'stoneisland.com',
+      'stampd': 'stampd.com', 'golf wang': 'golfwang.com', "levi's": 'levi.com',
+      'carhartt': 'carhartt.com', 'carhartt wip': 'carhartt-wip.com',
+      'champion': 'champion.com', 'patagonia': 'patagonia.com',
+      'gucci': 'gucci.com', 'prada': 'prada.com', 'balenciaga': 'balenciaga.com',
+      'supreme': 'supremenewyork.com', 'stussy': 'stussy.com', 'kith': 'kith.com',
+      'fear of god': 'fearofgod.com', 'yeezy': 'yeezy.com',
+      'rolex': 'rolex.com', 'cartier': 'cartier.com', 'seiko': 'seikowatches.com',
     };
     const key = result.brand.toLowerCase().trim();
     result.brandDomain = KNOWN_DOMAINS[key] || `${key.replace(/[^a-z0-9]/g, '')}.com`;
   }
-
   return result;
 }
 
 app.post('/api/analyze/:id', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) {
-      return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
-    }
+    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
 
-    const db = await readDB();
-    const item = db.items.find((i) => i.id === req.params.id);
+    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
     if (!item) return res.status(404).json({ error: 'Item not found' });
 
-    const photoPath = item.photo.processed || item.photo.original;
-    const analysis = await analyzeItemPhoto(photoPath);
+    // Download photo locally for analysis
+    const storagePath = item.photo_processed || item.photo_original;
+    const localFilename = path.basename(storagePath);
+    const localPath = path.resolve('photos', storagePath.includes('processed') ? 'processed' : 'originals', localFilename);
+    if (!existsSync(localPath)) {
+      const { data: blob } = await supabase.storage.from('photos').download(storagePath);
+      await fs.writeFile(localPath, Buffer.from(await blob.arrayBuffer()));
+    }
 
-    // Merge analysis into item, preserving photo paths and id
-    const photo = { ...item.photo };
-    Object.assign(item, analysis, { id: item.id, photo, dateAdded: item.dateAdded });
-    await writeDB(db);
+    const analysis = await analyzeItemPhoto(localPath);
+    const updates = toDbFormat(analysis);
+    if (analysis.brandDomain) updates.brand_domain = analysis.brandDomain;
+    if (analysis.estimatedValue) updates.estimated_value = Number(analysis.estimatedValue);
+    if (analysis.valueReason) updates.value_reason = analysis.valueReason;
+    if (analysis.estimatedYear) updates.estimated_year = analysis.estimatedYear;
 
-    console.log(`  AI analyzed: ${item.name} (${item.category})`);
-    res.json(item);
+    const { data: updated } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
+    console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
+    res.json(toClientFormat(updated));
   } catch (err) {
     console.error('Analysis error:', err.message);
     res.status(500).json({ error: `Analysis failed: ${err.message}` });
   }
 });
 
-// Re-estimate value based on current metadata (no photo re-analysis)
 app.post('/api/estimate-value/:id', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) {
-      return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
-    }
+    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
 
-    const db = await readDB();
-    const item = db.items.find((i) => i.id === req.params.id);
+    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
     if (!item) return res.status(404).json({ error: 'Item not found' });
 
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Authorization': `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'google/gemini-2.0-flash-001',
         messages: [{
           role: 'user',
-          content: `Estimate the current resale/market value of this clothing item. Be accurate — research real market prices. Return ONLY valid JSON with no markdown formatting, no code fences.
+          content: `Estimate the current resale/market value of this clothing item. Be accurate. Return ONLY valid JSON, no code fences.
 
 Item: ${item.name}
 Brand: ${item.brand || 'unknown'}
 Category: ${item.category} / ${item.subcategory || ''}
 Material: ${item.material || 'unknown'}
-Color: ${item.colors?.name || 'unknown'}
+Color: ${item.color_name || 'unknown'}
 ${item.notes ? `Notes: ${item.notes}` : ''}
 
-Pricing guidelines:
-- Check real resale prices on Grailed, Depop, eBay, TheRealReal, StockX
-- For designer/luxury brands (Beams, Stone Island, Undercover, Off-White, etc.) price at their actual luxury resale value, not fast-fashion prices
-- For collaboration pieces (Nike x Undercover, etc.) price at the collab premium, not base brand price
-- For watches, price based on the specific model and brand, not just "digital watch"
-- For Japanese brands (Beams, Kapital, Visvim, etc.) factor in import premium and rarity in western markets
-- If notes mention purchase price, use that as context for current resale value
-- Do not lowball — give realistic market value for items in good condition
+Pricing guidelines: Check Grailed, Depop, eBay, TheRealReal, StockX. Price luxury brands at luxury resale value. Factor in collab premiums. Do not lowball.
 
-Return this exact structure:
-{
-  "estimatedValue": "number in USD, no $ sign",
-  "valueReason": "1-2 sentence explanation citing specific platforms and comparable sold listings",
-  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if unknown"
-}`,
+Return: { "estimatedValue": "number, no $", "valueReason": "1-2 sentences citing platforms", "estimatedYear": "year or decade, null if unknown" }`,
         }],
         max_tokens: 300,
       }),
     });
 
     if (!response.ok) throw new Error('OpenRouter API error');
-
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || '';
-    const jsonStr = content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim();
-    const result = JSON.parse(jsonStr);
+    const result = JSON.parse(content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim());
 
-    item.estimatedValue = result.estimatedValue;
-    item.valueReason = result.valueReason;
-    if (result.estimatedYear) item.estimatedYear = result.estimatedYear;
-    await writeDB(db);
+    const updates = { estimated_value: Number(result.estimatedValue), value_reason: result.valueReason };
+    if (result.estimatedYear) updates.estimated_year = result.estimatedYear;
+    const { data: updated } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
 
-    console.log(`  Value updated: ${item.name} = $${item.estimatedValue}`);
-    res.json(item);
+    console.log(`  Value updated: ${updated.name} = $${updated.estimated_value}`);
+    res.json(toClientFormat(updated));
   } catch (err) {
     console.error('Value estimation error:', err.message);
     res.status(500).json({ error: `Value estimation failed: ${err.message}` });
   }
 });
 
-// Batch analyze all unanalyzed items
 app.post('/api/analyze-all', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) {
-      return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
-    }
-
-    const db = await readDB();
-    const unanalyzed = db.items.filter((i) => i.name === 'Unanalyzed Item');
-    res.json({ message: `Analyzing ${unanalyzed.length} items in background` });
-
-    for (const item of unanalyzed) {
+    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
+    const { data: items } = await supabase.from('items').select('id').eq('name', 'Unanalyzed Item');
+    res.json({ message: `Analyzing ${items?.length || 0} items in background` });
+    // Run in background — response already sent
+    for (const item of (items || [])) {
       try {
-        const photoPath = item.photo.processed || item.photo.original;
-        const analysis = await analyzeItemPhoto(photoPath);
-        const freshDb = await readDB();
-        const freshItem = freshDb.items.find((i) => i.id === item.id);
-        if (freshItem) {
-          const photo = { ...freshItem.photo };
-          Object.assign(freshItem, analysis, { id: freshItem.id, photo, dateAdded: freshItem.dateAdded });
-          await writeDB(freshDb);
-          console.log(`  AI analyzed: ${freshItem.name} (${freshItem.category})`);
-        }
-      } catch (err) {
-        console.error(`  Failed to analyze ${item.id}:`, err.message);
-      }
+        await fetch(`http://localhost:${PORT}/api/analyze/${item.id}`, { method: 'POST' });
+      } catch {}
     }
   } catch (err) {
     res.status(500).json({ error: 'Batch analysis failed' });
@@ -753,5 +682,6 @@ if (existsSync(DIST_DIR)) {
 
 app.listen(PORT, () => {
   console.log(`\n  D.R.I.P. server running at http://localhost:${PORT}`);
-  console.log(`  OpenRouter AI: ${OPENROUTER_API_KEY ? 'ENABLED' : 'DISABLED (set OPENROUTER_API_KEY)'}\n`);
+  console.log(`  Supabase: ${process.env.SUPABASE_URL ? 'CONNECTED' : 'NOT CONFIGURED'}`);
+  console.log(`  OpenRouter AI: ${OPENROUTER_API_KEY ? 'ENABLED' : 'DISABLED'}\n`);
 });

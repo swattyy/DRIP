@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { photoUrl } from '../utils/photoUrl';
 
 function BrandLogo({ domain, size = 14 }) {
   const [failed, setFailed] = useState(false);
@@ -51,7 +52,7 @@ export default function ItemCard({ item, onClick, showLogo = false, showPrice = 
         position: 'relative',
       }}>
         {photoSrc && !imgError ? (
-          <img src={`/${photoSrc}`} alt={item.name}
+          <img src={photoUrl(photoSrc)} alt={item.name}
             onError={() => setImgError(true)}
             style={{
               maxHeight: '100%', maxWidth: '100%', objectFit: 'contain',

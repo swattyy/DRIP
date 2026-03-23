@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useWardrobe } from '../hooks/useWardrobe';
 import ItemCard from './ItemCard';
+import { photoUrl } from '../utils/photoUrl';
 
 const SLOT_CONFIG = {
   accessory:  { label: 'Hat',        category: 'accessory', subcategory: 'hat' },
@@ -18,7 +19,7 @@ function Slot({ slotKey, item, isActive, onClick, height, style = {} }) {
     <div className={`flatlay-slot ${isActive ? 'active' : ''}`}
       onClick={() => onClick(slotKey)} style={{ height, ...style }}>
       {item && photoSrc ? (
-        <img src={`/${photoSrc}`} alt={item.name}
+        <img src={photoUrl(photoSrc)} alt={item.name}
           style={{ height: '100%', maxWidth: '100%', objectFit: 'contain',
             filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.08))' }}
           onError={(e) => { e.target.style.display = 'none'; }} />
