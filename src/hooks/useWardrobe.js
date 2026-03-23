@@ -1,0 +1,95 @@
+import { useState, useEffect, useCallback } from 'react';
+
+const API = '/api';
+
+export function useWardrobe() {
+  const [items, setItems] = useState([]);
+  const [outfits, setOutfits] = useState([]);
+  const [presets, setPresets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const fetchWardrobe = useCallback(async () => {
+    try {
+      setLoading(true);
+      const res = await fetch(`${API}/wardrobe`);
+      if (!res.ok) throw new Error('Failed to fetch wardrobe');
+      const data = await res.json();
+      setItems(data.items || []);
+      setOutfits(data.outfits || []);
+      setPresets(data.presets || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchWardrobe(); }, [fetchWardrobe]);
+
+  const addItem = async (formData) => {
+    const res = await fetch(`${API}/items`, { method: 'POST', body: formData });
+    if (!res.ok) throw new Error('Failed to add item');
+    const item = await res.json();
+    setItems((prev) => [...prev, item]);
+    return item;
+  };
+
+  const updateItem = async (id, updates) => {
+    const res = await fetch(`${API}/items/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) throw new Error('Failed to update item');
+    const updated = await res.json();
+    setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+    return updated;
+  };
+
+  const deleteItem = async (id) => {
+    const res = await fetch(`${API}/items/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete item');
+    setItems((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  const saveOutfit = async (outfit) => {
+    const res = await fetch(`${API}/outfits`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(outfit),
+    });
+    if (!res.ok) throw new Error('Failed to save outfit');
+    const saved = await res.json();
+    setOutfits((prev) => [...prev, saved]);
+    return saved;
+  };
+
+  const deleteOutfit = async (id) => {
+    const res = await fetch(`${API}/outfits/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete outfit');
+    setOutfits((prev) => prev.filter((o) => o.id !== id));
+  };
+
+  const randomizeOutfit = async (filters = {}) => {
+    const res = await fetch(`${API}/randomize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(filters),
+    });
+    if (!res.ok) throw new Error('Failed to randomize');
+    return res.json();
+  };
+
+  const categories = [...new Set(items.map((i) => i.category))].sort();
+  const colors = [...new Set(items.map((i) => i.colors?.name).filter(Boolean))].sort();
+
+  return {
+    items, outfits, presets, categories, colors,
+    loading, error,
+    refresh: fetchWardrobe,
+    addItem, updateItem, deleteItem,
+    saveOutfit, deleteOutfit,
+    randomizeOutfit,
+  };
+}
