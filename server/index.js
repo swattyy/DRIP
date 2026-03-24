@@ -655,11 +655,11 @@ Color: ${item.color_name || 'unknown'}
 ${item.notes ? `Reference/Model info: ${item.notes}` : ''}
 
 PRICING RULES:
-- FIRST check if this item is currently sold new at retail. If yes, use the NEW RETAIL price from the brand's website or authorized retailers.
-- Only use resale/secondary market pricing if the item is discontinued, vintage, sold out, or limited edition.
-- For watches and luxury goods: search using any reference numbers or model numbers provided. These are critical for accurate pricing (e.g. Cartier ref 887901 is a specific Santos model).
+- FIRST check if this item is currently sold new at retail AND still in stock. If yes, use the NEW RETAIL price.
+- If the item is discontinued or no longer in stock anywhere: use REALISTIC resale value, not the highest listing. Look at actual SOLD prices and average listings, not outliers.
+- For watches and luxury goods: search using any reference numbers or model numbers provided. These are critical for accurate pricing.
 - For collaboration/limited items: check StockX, Grailed, GOAT for current market price.
-- Do not lowball. Factor in collab premiums, brand tier, and condition (assume good/like-new).
+- Aim for a realistic "what would this actually sell for today" price, not the highest possible asking price. Factor in that items lose value over time unless they are rare/limited/hype.
 
 Search the brand's official site, Google Shopping, StockX, Grailed, eBay sold listings, TheRealReal, GOAT, Depop.
 
