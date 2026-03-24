@@ -6,7 +6,7 @@ import FlatLayViewer, { SLOT_CONFIG } from './FlatLayViewer';
 
 const PICKER_TABS = [
   { key: 'all', label: 'All' },
-  { key: 'accessory', label: 'Hat', subcategory: 'hat' },
+  { key: 'accessory', label: 'Hat', subcategories: ['hat', 'cap'] },
   { key: 'top', label: 'Top' },
   { key: 'outerwear', label: 'Outerwear' },
   { key: 'bottom', label: 'Bottom' },
@@ -28,6 +28,7 @@ function PickerPanel({ activeSlot, setActiveSlot, items, slots, onPick, getAvail
         if (usedIds.includes(i.id)) return false;
         const tabCfg = PICKER_TABS.find((t) => t.key === effectiveTab);
         if (!tabCfg) return false;
+        if (tabCfg.subcategories) return tabCfg.subcategories.includes(i.subcategory);
         if (tabCfg.subcategory) return i.subcategory === tabCfg.subcategory;
         return i.category === effectiveTab;
       });
@@ -55,7 +56,7 @@ function PickerPanel({ activeSlot, setActiveSlot, items, slots, onPick, getAvail
       return;
     }
     // Auto-assign by category/subcategory
-    if (item.subcategory === 'hat') onPick('accessory', item.id);
+    if (item.subcategory === 'hat' || item.subcategory === 'cap') onPick('accessory', item.id);
     else if (item.subcategory === 'watch') onPick('other', item.id);
     else if (item.category === 'top') onPick('top', item.id);
     else if (item.category === 'outerwear') onPick('outerwear', item.id);
@@ -141,7 +142,8 @@ export default function OutfitBuilder() {
     return items.filter((i) => {
       if (usedIds.includes(i.id)) return false;
       if (cfg.category && i.category !== cfg.category) return false;
-      if (cfg.subcategory && i.subcategory !== cfg.subcategory) return false;
+      if (cfg.subcategories && !cfg.subcategories.includes(i.subcategory)) return false;
+      if (cfg.subcategory && !cfg.subcategories && i.subcategory !== cfg.subcategory) return false;
       return true;
     });
   };
@@ -158,16 +160,17 @@ export default function OutfitBuilder() {
           <FlatLayViewer slots={slots} getItemById={getItemById}
             onSlotClick={handleSlotClick} activeSlot={activeSlot} />
 
-          <div className="builder-slot-chips">
+          <div className="builder-slot-list">
             {Object.entries(SLOT_CONFIG).map(([key, cfg]) => {
               const item = getItemById(slots[key]);
               return (
                 <button key={key}
-                  className={`slot-chip ${activeSlot === key ? 'active' : ''} ${item ? 'filled' : ''}`}
+                  className={`slot-list-item ${activeSlot === key ? 'active' : ''} ${item ? 'filled' : ''}`}
                   onClick={() => handleSlotClick(key)}>
-                  <span>{item ? item.name : cfg.label}</span>
+                  <span className="slot-list-label">{cfg.label}</span>
+                  <span className="slot-list-value">{item ? item.name : '—'}</span>
                   {item && (
-                    <span className="slot-chip-clear"
+                    <span className="slot-list-clear"
                       onClick={(e) => { e.stopPropagation(); handleClear(key); }}>x</span>
                   )}
                 </button>

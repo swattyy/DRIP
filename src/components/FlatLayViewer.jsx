@@ -1,7 +1,7 @@
 import { photoUrl } from '../utils/photoUrl';
 
 const SLOT_CONFIG = {
-  accessory:  { label: 'Hat',        category: 'accessory', subcategory: 'hat' },
+  accessory:  { label: 'Hat',        category: 'accessory', subcategories: ['hat', 'cap'] },
   top:        { label: 'Top',        category: 'top' },
   outerwear:  { label: 'Outerwear',  category: 'outerwear' },
   bottom:     { label: 'Bottom',     category: 'bottom' },
@@ -34,14 +34,14 @@ export default function FlatLayViewer({ slots, getItemById, onSlotClick, activeS
 
   return (
     <div className="flatlay-viewer">
-      {/* Accessory (hat) */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: -80 }}>
+      {/* Hat */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: -70 }}>
         <Slot slotKey="accessory" item={getItemById(slots['accessory'])}
           isActive={activeSlot === 'accessory'} onClick={onSlotClick}
-          height={200} width={180} />
+          height={170} width={155} />
       </div>
 
-      {/* Top + Outerwear — jacket on top, shirt centered underneath */}
+      {/* Top + Outerwear */}
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
         position: 'relative', zIndex: 2 }}>
         <Slot slotKey="top" item={getItemById(slots['top'])}
@@ -53,29 +53,29 @@ export default function FlatLayViewer({ slots, getItemById, onSlotClick, activeS
           <Slot slotKey="outerwear" item={getItemById(slots['outerwear'])}
             isActive={activeSlot === 'outerwear'} onClick={onSlotClick}
             height={300} width={260}
-            style={bothTops ? { marginLeft: '-38%', zIndex: 2 } : {}} />
+            style={bothTops ? { marginLeft: '-42%', zIndex: 2 } : {}} />
         )}
 
-        {/* Watch/other — near the wrist */}
-        <div style={{ position: 'absolute', right: 20, top: '65%', transform: 'translateY(-50%)' }}>
+        {/* Watch */}
+        <div style={{ position: 'absolute', right: 30, top: '60%', transform: 'translateY(-50%)' }}>
           <Slot slotKey="other" item={getItemById(slots['other'])}
             isActive={activeSlot === 'other'} onClick={onSlotClick}
-            height={130} width={90} />
+            height={120} width={80} />
         </div>
       </div>
 
-      {/* Bottom */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -100, position: 'relative', zIndex: 1 }}>
+      {/* Bottom — touching the shirt */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -130, position: 'relative', zIndex: 1 }}>
         <Slot slotKey="bottom" item={getItemById(slots['bottom'])}
           isActive={activeSlot === 'bottom'} onClick={onSlotClick}
-          height={380} width={260} />
+          height={400} width={270} />
       </div>
 
-      {/* Shoes */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -20 }}>
+      {/* Shoes — closer */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -40 }}>
         <Slot slotKey="shoes" item={getItemById(slots['shoes'])}
           isActive={activeSlot === 'shoes'} onClick={onSlotClick}
-          height={200} width={220} />
+          height={180} width={200} />
       </div>
     </div>
   );

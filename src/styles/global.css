@@ -402,6 +402,41 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 }
 .slot-chip-clear:hover { opacity: 1; }
 
+/* ─── Builder Slot List (vertical) ──────────────────────── */
+
+.builder-slot-list {
+  display: flex; flex-direction: column; gap: 0;
+  border-top: 2px solid var(--text-primary);
+}
+.slot-list-item {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.625rem 0; cursor: pointer;
+  border-bottom: 1px solid var(--border-subtle);
+  transition: all var(--transition);
+  text-align: left;
+}
+.slot-list-item:hover { background: var(--accent-subtle); }
+.slot-list-item.active { background: var(--accent-subtle); }
+.slot-list-item.active .slot-list-label { color: var(--text-primary); }
+.slot-list-label {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--text-muted); width: 70px; flex-shrink: 0;
+}
+.slot-list-value {
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-primary); flex: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.slot-list-item:not(.filled) .slot-list-value { color: var(--text-muted); }
+.slot-list-clear {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  color: var(--text-muted); padding: 0.25rem 0.5rem;
+  transition: color var(--transition-fast);
+}
+.slot-list-clear:hover { color: var(--danger); }
+
 /* ─── Legacy Outfit Slots (Saved Outfits page) ──────────── */
 
 .outfit-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }

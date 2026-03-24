@@ -477,7 +477,7 @@ app.post('/api/randomize', async (req, res) => {
     for (const slot of slots) {
       let candidates;
       if (slot === 'accessory') {
-        candidates = pool.filter((i) => i.category === 'accessory' && i.subcategory === 'hat');
+        candidates = pool.filter((i) => i.category === 'accessory' && (i.subcategory === 'hat' || i.subcategory === 'cap'));
       } else if (slot === 'other') {
         candidates = pool.filter((i) => i.category === 'accessory' && i.subcategory === 'watch');
       } else {

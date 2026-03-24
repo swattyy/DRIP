@@ -6,6 +6,7 @@ export default function Randomizer() {
   const { items, randomizeOutfit, saveOutfit } = useWardrobe();
   const [result, setResult] = useState(null);
   const [spinning, setSpinning] = useState(false);
+  const [includeJacket, setIncludeJacket] = useState(true);
 
   const getItemById = (id) => items.find((i) => i.id === id);
 
@@ -14,9 +15,9 @@ export default function Randomizer() {
     setResult(null);
     await new Promise((r) => setTimeout(r, 400));
     try {
-      const data = await randomizeOutfit({
-        categories: ['accessory', 'top', 'bottom', 'shoes', 'outerwear', 'other'],
-      });
+      const cats = ['accessory', 'top', 'bottom', 'shoes', 'other'];
+      if (includeJacket) cats.push('outerwear');
+      const data = await randomizeOutfit({ categories: cats });
       setResult(data.slots);
     } catch (err) { console.error(err); }
     finally { setSpinning(false); }
@@ -37,6 +38,13 @@ export default function Randomizer() {
       <div className="page-header">
         <h1>Randomize</h1>
         <p className="text-muted">Let fate pick your fit</p>
+      </div>
+
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+        <button className={`filter-chip ${includeJacket ? 'active' : ''}`}
+          onClick={() => setIncludeJacket(true)}>WITH JACKET</button>
+        <button className={`filter-chip ${!includeJacket ? 'active' : ''}`}
+          onClick={() => setIncludeJacket(false)}>NO JACKET</button>
       </div>
 
       <button className="btn btn-primary" onClick={handleRandomize}
@@ -67,7 +75,7 @@ export default function Randomizer() {
                   borderBottom: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.5625rem', fontWeight: 700,
                     letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--text-muted)',
-                    marginBottom: '0.25rem' }}>{slot}</div>
+                    marginBottom: '0.25rem' }}>{slot === 'other' ? 'watch' : slot}</div>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 600,
                     letterSpacing: '0.08em', textTransform: 'uppercase' }}>{item.name}</div>
                   {item.brand && (
@@ -91,7 +99,7 @@ export default function Randomizer() {
 
       {items.length === 0 && (
         <div className="empty-state">
-          <h3>Nothing to build</h3>
+          <h3>Nothing to randomize</h3>
           <p>Upload some clothing photos first.</p>
         </div>
       )}
