@@ -65,7 +65,7 @@ export default function FlatLayViewer({ slots, getItemById, onSlotClick, activeS
       </div>
 
       {/* Bottom — touching the shirt */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -210, position: 'relative', zIndex: 1 }}>
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -185, position: 'relative', zIndex: 1 }}>
         <Slot slotKey="bottom" item={getItemById(slots['bottom'])}
           isActive={activeSlot === 'bottom'} onClick={onSlotClick}
           height={450} width={300} />
