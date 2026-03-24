@@ -26,29 +26,29 @@ function MiniFlat({ slots, getItemById }) {
   };
 
   return (
-    <div style={{ position: 'relative', width: 160, height: 260, flexShrink: 0 }}>
+    <div style={{ position: 'relative', width: 160, height: 240, flexShrink: 0 }}>
       {/* Hat */}
       <div style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)' }}>
-        {img(hat, 44, 40)}
+        {img(hat, 40, 36)}
       </div>
       {/* Top */}
-      <div style={{ position: 'absolute', top: 32, left: '50%', transform: 'translateX(-50%)', zIndex: 1 }}>
+      <div style={{ position: 'absolute', top: 22, left: '50%', transform: 'translateX(-50%)', zIndex: 1 }}>
         {img(top, 72, 62)}
       </div>
       {/* Outerwear */}
       {outer && (
-        <div style={{ position: 'absolute', top: 28, left: '50%', transform: 'translateX(-30%)', zIndex: 2 }}>
-          {img(outer, 78, 68)}
+        <div style={{ position: 'absolute', top: 18, left: '50%', transform: 'translateX(-30%)', zIndex: 2 }}>
+          {img(outer, 80, 70)}
         </div>
       )}
       {/* Watch */}
       {watch && (
-        <div style={{ position: 'absolute', top: 55, right: 8, zIndex: 3 }}>
-          {img(watch, 30, 22)}
+        <div style={{ position: 'absolute', top: 48, right: 8, zIndex: 3 }}>
+          {img(watch, 28, 20)}
         </div>
       )}
       {/* Bottom */}
-      <div style={{ position: 'absolute', top: 90, left: '50%', transform: 'translateX(-50%)', zIndex: 0 }}>
+      <div style={{ position: 'absolute', top: 68, left: '50%', transform: 'translateX(-50%)', zIndex: 0 }}>
         {img(bottom, 110, 76)}
       </div>
       {/* Shoes */}
