@@ -52,7 +52,7 @@ export default function FlatLayViewer({ slots, getItemById, onSlotClick, activeS
         {(hasOuterwear || !hasTop) && (
           <Slot slotKey="outerwear" item={getItemById(slots['outerwear'])}
             isActive={activeSlot === 'outerwear'} onClick={onSlotClick}
-            height={300} width={260}
+            height={320} width={280}
             style={bothTops ? { marginLeft: '-42%', zIndex: 2 } : {}} />
         )}
 
