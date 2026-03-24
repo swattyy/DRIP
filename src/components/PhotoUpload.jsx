@@ -181,7 +181,7 @@ function AnalysisCard({ item, onSave }) {
 }
 
 export default function PhotoUpload() {
-  const { addItem, getItem, updateItem } = useWardrobe();
+  const { addItem, getItem, updateItem, isLoggedIn } = useWardrobe();
   const [dragover, setDragover] = useState(false);
   const [queue, setQueue] = useState([]);
   const [processing, setProcessing] = useState(false);
@@ -273,6 +273,28 @@ export default function PhotoUpload() {
     uploading: 'var(--text-muted)',
     pending: 'var(--text-muted)',
   }[s] || 'var(--text-muted)');
+
+  if (!isLoggedIn) {
+    return (
+      <div>
+        <div className="page-header">
+          <h1>Upload</h1>
+          <p className="text-muted">Add clothing photos -- AI auto-analyzes metadata on upload</p>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+          padding: '4rem 2rem', border: '1.5px solid var(--border)' }}>
+          <p style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 700,
+            letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.75rem' }}>
+            LOGIN REQUIRED
+          </p>
+          <p style={{ fontFamily: 'var(--font-mono)', fontSize: '0.625rem',
+            letterSpacing: '0.1em', color: 'var(--text-muted)', textAlign: 'center' }}>
+            UPLOADING IS RESTRICTED TO THE OWNER
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
