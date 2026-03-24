@@ -17,8 +17,15 @@ const PICKER_TABS = [
 function PickerPanel({ activeSlot, setActiveSlot, items, slots, onPick, getAvailable, onClear }) {
   const [tab, setTab] = useState(activeSlot || 'all');
 
-  // Sync tab when a slot is clicked on the flatlay
-  const effectiveTab = activeSlot || tab;
+  // Sync tab when activeSlot changes (e.g. clicking flat-lay slots)
+  const slotToTab = { accessory: 'accessory', top: 'top', outerwear: 'outerwear', bottom: 'bottom', shoes: 'shoes', other: 'watch' };
+  useEffect(() => {
+    if (activeSlot && slotToTab[activeSlot]) {
+      setTab(slotToTab[activeSlot]);
+    }
+  }, [activeSlot]);
+
+  const effectiveTab = activeSlot ? (slotToTab[activeSlot] || activeSlot) : tab;
 
   const usedIds = Object.values(slots).filter(Boolean);
 
@@ -126,7 +133,7 @@ export default function OutfitBuilder() {
   }, [location.state]);
 
   const filledCount = Object.values(slots).filter(Boolean).length;
-  const handlePick = (slotKey, itemId) => { setSlots((p) => ({ ...p, [slotKey]: itemId })); setActiveSlot(null); };
+  const handlePick = (slotKey, itemId) => { setSlots((p) => ({ ...p, [slotKey]: itemId })); };
   const handleClear = (slotKey) => setSlots((p) => ({ ...p, [slotKey]: null }));
   const handleSlotClick = (slotKey) => setActiveSlot(activeSlot === slotKey ? null : slotKey);
   const handleSave = async () => {

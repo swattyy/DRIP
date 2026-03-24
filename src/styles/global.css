@@ -358,17 +358,15 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 
 .flatlay-slot-label {
   font-family: var(--font-mono);
-  font-size: 0.5rem; font-weight: 700;
-  letter-spacing: 0.18em; text-transform: uppercase;
-  color: var(--text-muted);
-  padding: 1.5rem 1rem;
-  border: 1.5px dashed var(--border);
-  transition: all var(--transition);
+  font-size: 0.5rem; font-weight: 600;
+  letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--border);
+  padding: 0;
+  transition: color var(--transition);
 }
 
 .flatlay-slot:hover .flatlay-slot-label {
-  border-color: var(--text-primary);
-  color: var(--text-primary);
+  color: var(--text-muted);
 }
 
 /* ─── Slot Chips ────────────────────────────────────────── */
