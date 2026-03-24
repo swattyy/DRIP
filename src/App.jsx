@@ -17,6 +17,7 @@ export default function App() {
       <nav className="nav">
         <div className="nav-brand">
           <span className="nav-title">D.R.I.P.</span>
+          <a href="/DRIP-Report.pdf" target="_blank" rel="noopener noreferrer" className="nav-docs-btn">DOCS</a>
           <span className="nav-subtitle">Digital Registry of Items & Pairings</span>
         </div>
         <div className="nav-links">
