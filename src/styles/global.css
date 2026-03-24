@@ -117,12 +117,12 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 }
 .nav-docs-btn {
   font-family: var(--font-mono);
-  font-size: 0.625rem; font-weight: 800;
+  font-size: 0.6875rem; font-weight: 800;
   letter-spacing: 0.15em;
   text-transform: uppercase;
   color: var(--bg-primary);
   background: var(--text-primary);
-  padding: 0.35rem 0.75rem;
+  padding: 0.4rem 0.9rem;
   text-decoration: none;
   transition: all var(--transition);
   position: relative;
