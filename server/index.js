@@ -108,6 +108,10 @@ function requireAuth(req, res, next) {
   if (req.method === 'GET') return next();
   if (req.path === '/api/login') return next();
   if (!process.env.ADMIN_PASSWORD) return next();
+  // Only lock down uploads and deletes — everything else is open
+  const isUpload = req.method === 'POST' && req.path === '/api/items';
+  const isDelete = req.method === 'DELETE';
+  if (!isUpload && !isDelete) return next();
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (token && Buffer.from(token, 'base64').toString() === ADMIN_PASSWORD) return next();
   res.status(401).json({ error: 'Login required' });
