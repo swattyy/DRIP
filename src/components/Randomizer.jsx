@@ -7,6 +7,7 @@ export default function Randomizer() {
   const [result, setResult] = useState(null);
   const [spinning, setSpinning] = useState(false);
   const [includeJacket, setIncludeJacket] = useState(true);
+  const [includeHat, setIncludeHat] = useState(true);
 
   const getItemById = (id) => items.find((i) => i.id === id);
 
@@ -15,8 +16,9 @@ export default function Randomizer() {
     setResult(null);
     await new Promise((r) => setTimeout(r, 400));
     try {
-      const cats = ['accessory', 'top', 'bottom', 'shoes', 'other'];
+      const cats = ['top', 'bottom', 'shoes', 'other'];
       if (includeJacket) cats.push('outerwear');
+      if (includeHat) cats.push('accessory');
       const data = await randomizeOutfit({ categories: cats });
       setResult(data.slots);
     } catch (err) { console.error(err); }
@@ -40,11 +42,15 @@ export default function Randomizer() {
         <p className="text-muted">Let fate pick your fit</p>
       </div>
 
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
         <button className={`filter-chip ${includeJacket ? 'active' : ''}`}
           onClick={() => setIncludeJacket(true)}>WITH JACKET</button>
         <button className={`filter-chip ${!includeJacket ? 'active' : ''}`}
           onClick={() => setIncludeJacket(false)}>NO JACKET</button>
+        <button className={`filter-chip ${includeHat ? 'active' : ''}`}
+          onClick={() => setIncludeHat(true)}>WITH HAT</button>
+        <button className={`filter-chip ${!includeHat ? 'active' : ''}`}
+          onClick={() => setIncludeHat(false)}>NO HAT</button>
       </div>
 
       <button className="btn btn-primary" onClick={handleRandomize}
