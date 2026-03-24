@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import { photoUrl } from '../utils/photoUrl';
+import BrandSelect from './BrandSelect';
 
 const CATEGORIES = ['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other'];
 
@@ -140,7 +141,11 @@ export default function ItemDetail({ item, onClose }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
             <label>
               <span style={{ fontSize: '0.625rem', fontFamily: 'var(--font-mono)', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Brand</span>
-              <input className="input" value={form.brand || ''} onChange={(e) => set('brand', e.target.value)} />
+              <BrandSelect value={form.brand || ''} onChange={(val) => set('brand', val)} style={{
+                fontFamily: 'var(--font-mono)', fontSize: '0.8125rem', padding: '0.5rem 0.75rem',
+                border: '1px solid var(--border)', background: 'var(--bg-primary)',
+                color: 'var(--text-primary)', width: '100%',
+              }} />
             </label>
             <label>
               <span style={{ fontSize: '0.625rem', fontFamily: 'var(--font-mono)', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Material</span>

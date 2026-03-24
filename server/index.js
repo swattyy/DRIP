@@ -364,6 +364,7 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
           if (analysis.estimatedValue) analysisDb.estimated_value = Number(analysis.estimatedValue);
           if (analysis.valueReason) analysisDb.value_reason = analysis.valueReason;
           if (analysis.estimatedYear) analysisDb.estimated_year = analysis.estimatedYear;
+          if (analysis.notes) analysisDb.notes = analysis.notes;
 
           await supabase.from('items').update(analysisDb).eq('id', id);
           console.log(`  AI analyzed: ${analysis.name} (${analysis.category})`);
@@ -515,6 +516,7 @@ app.post('/api/remove-bg/:id', async (req, res) => {
 // ─── Routes: AI Analysis (OpenRouter) ──────────────────────
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
 async function analyzeItemPhoto(photoPath) {
   if (!OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY not set');
@@ -537,9 +539,27 @@ async function analyzeItemPhoto(photoPath) {
         role: 'user',
         content: [
           { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } },
-          { type: 'text', text: `Analyze this clothing item photo. Return ONLY valid JSON with no markdown formatting, no code fences. Use this exact structure:
+          { type: 'text', text: `Analyze this clothing item photo. Return ONLY valid JSON with no markdown formatting, no code fences.
+
+NAMING RULES:
+- Always put the brand name first: "Nike Air Force 1", "Cartier Santos Galbee", "Volcom Stone Graphic Tee"
+- Try to identify the actual product/model name if possible (e.g. "Nike Blazer Mid 77" not "White High Top Sneakers")
+- Include any visible reference numbers, style codes, or model numbers in the notes field
+- If brand is unknown, just describe the item: "Black Leather Belt"
+
+BRAND RULES:
+- Look carefully at logos, tags, labels, buttons, zippers, and stitching patterns
+- "Rolling Stones" is not a clothing brand — it's band merch, brand should be the actual manufacturer if visible
+- For collaboration items use "Brand x Brand" format: "Nike x Undercover"
+
+PRICING RULES:
+- If the item is currently sold new at retail, use the NEW RETAIL price
+- Only use resale pricing for items that are discontinued, vintage, or limited edition
+- For watches and luxury goods, include any visible reference/model numbers for accurate pricing
+
+Use this exact structure:
 {
-  "name": "short descriptive name e.g. Black Slim Jeans",
+  "name": "Brand + product name e.g. Nike Air Force 1 Low White",
   "category": "one of: top, bottom, dress, outerwear, shoes, accessory, underwear, swimwear, activewear, other",
   "subcategory": "specific type e.g. t-shirt, jeans, sneakers, hat, watch, hoodie, jacket, shorts, polo, button-down, bomber, parka, boots, sandals, cap, beanie",
   "colors": { "primary": "#hex", "secondary": "#hex or null", "name": "color name e.g. black, navy, olive" },
@@ -548,9 +568,10 @@ async function analyzeItemPhoto(photoPath) {
   "season": ["array of: spring, summer, fall, winter"],
   "style": ["array of: casual, work, going-out, athletic, formal, date-night, travel"],
   "material": "best guess e.g. cotton, denim, leather, polyester, wool, nylon",
-  "estimatedValue": "number in USD, no $ sign",
-  "valueReason": "1-2 sentence explanation citing specific platforms and comparable sold listings",
-  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if truly impossible to estimate."
+  "estimatedValue": "number in USD — use current NEW retail price if still sold, otherwise resale value",
+  "valueReason": "1-2 sentences: state if price is retail or resale, cite source",
+  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if truly impossible to estimate.",
+  "notes": "any visible reference numbers, style codes, model numbers, or distinguishing details"
 }` },
         ],
       }],
@@ -605,6 +626,7 @@ app.post('/api/analyze/:id', async (req, res) => {
     if (analysis.estimatedValue) updates.estimated_value = Number(analysis.estimatedValue);
     if (analysis.valueReason) updates.value_reason = analysis.valueReason;
     if (analysis.estimatedYear) updates.estimated_year = analysis.estimatedYear;
+    if (analysis.notes) updates.notes = analysis.notes;
 
     const { data: updated } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
     console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
@@ -617,38 +639,72 @@ app.post('/api/analyze/:id', async (req, res) => {
 
 app.post('/api/estimate-value/:id', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
+    const useGemini = !!GEMINI_API_KEY;
+    if (!useGemini && !OPENROUTER_API_KEY) return res.status(500).json({ error: 'No AI API key configured' });
 
     const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
     if (!item) return res.status(404).json({ error: 'Item not found' });
 
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'google/gemini-2.0-flash-001',
-        messages: [{
-          role: 'user',
-          content: `Estimate the current resale/market value of this clothing item. Be accurate. Return ONLY valid JSON, no code fences.
+    const prompt = `Find the accurate current value of this item. Search the web for real prices.
 
 Item: ${item.name}
 Brand: ${item.brand || 'unknown'}
 Category: ${item.category} / ${item.subcategory || ''}
 Material: ${item.material || 'unknown'}
 Color: ${item.color_name || 'unknown'}
-${item.notes ? `Notes: ${item.notes}` : ''}
+${item.notes ? `Reference/Model info: ${item.notes}` : ''}
 
-Pricing guidelines: Check Grailed, Depop, eBay, TheRealReal, StockX. Price luxury brands at luxury resale value. Factor in collab premiums. Do not lowball.
+PRICING RULES:
+- FIRST check if this item is currently sold new at retail. If yes, use the NEW RETAIL price from the brand's website or authorized retailers.
+- Only use resale/secondary market pricing if the item is discontinued, vintage, sold out, or limited edition.
+- For watches and luxury goods: search using any reference numbers or model numbers provided. These are critical for accurate pricing (e.g. Cartier ref 887901 is a specific Santos model).
+- For collaboration/limited items: check StockX, Grailed, GOAT for current market price.
+- Do not lowball. Factor in collab premiums, brand tier, and condition (assume good/like-new).
 
-Return: { "estimatedValue": "number, no $", "valueReason": "1-2 sentences citing platforms", "estimatedYear": "year or decade, null if unknown" }`,
-        }],
-        max_tokens: 300,
-      }),
-    });
+Search the brand's official site, Google Shopping, StockX, Grailed, eBay sold listings, TheRealReal, GOAT, Depop.
 
-    if (!response.ok) throw new Error('OpenRouter API error');
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '';
+Return ONLY valid JSON, no code fences: { "estimatedValue": "number, no $", "valueReason": "1-2 sentences: state if retail or resale price, cite the source/platform and specific prices found", "estimatedYear": "year or decade, null if unknown" }`;
+
+    let content;
+
+    if (useGemini) {
+      // Gemini API direct — with Google Search grounding for real pricing data
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
+        }),
+      });
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(`Gemini API error ${response.status}: ${errBody}`);
+      }
+      const data = await response.json();
+      content = data.candidates?.[0]?.content?.parts
+        ?.filter(p => p.text)
+        ?.map(p => p.text)
+        ?.join('') || '';
+      console.log('  Value estimation via Gemini (with search grounding)');
+    } else {
+      // Fallback to OpenRouter
+      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'google/gemini-2.0-flash-001',
+          messages: [{ role: 'user', content: prompt }],
+          max_tokens: 300,
+        }),
+      });
+      if (!response.ok) throw new Error('OpenRouter API error');
+      const data = await response.json();
+      content = data.choices?.[0]?.message?.content || '';
+      console.log('  Value estimation via OpenRouter (no search grounding)');
+    }
+
     const result = JSON.parse(content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim());
 
     const updates = { estimated_value: Number(result.estimatedValue), value_reason: result.valueReason };
@@ -696,5 +752,6 @@ if (existsSync(DIST_DIR)) {
 app.listen(PORT, () => {
   console.log(`\n  D.R.I.P. server running at http://localhost:${PORT}`);
   console.log(`  Supabase: ${process.env.SUPABASE_URL ? 'CONNECTED' : 'NOT CONFIGURED'}`);
-  console.log(`  OpenRouter AI: ${OPENROUTER_API_KEY ? 'ENABLED' : 'DISABLED'}\n`);
+  console.log(`  OpenRouter AI: ${OPENROUTER_API_KEY ? 'ENABLED' : 'DISABLED'}`);
+  console.log(`  Gemini (search grounding): ${GEMINI_API_KEY ? 'ENABLED' : 'DISABLED'}\n`);
 });

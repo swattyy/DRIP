@@ -96,6 +96,12 @@ export function useWardrobe() {
     setOutfits((prev) => prev.filter((o) => o.id !== id));
   };
 
+  const getItem = async (id) => {
+    const res = await fetch(`${API}/items/${id}`);
+    if (!res.ok) return null;
+    return res.json();
+  };
+
   const analyzeItem = async (id) => {
     const res = await fetch(`${API}/analyze/${id}`, {
       method: 'POST',
@@ -157,7 +163,7 @@ export function useWardrobe() {
     items, outfits, presets, categories, colors,
     loading, error,
     refresh: fetchWardrobe, silentRefresh,
-    addItem, updateItem, deleteItem, analyzeItem, estimateValue,
+    addItem, updateItem, deleteItem, getItem, analyzeItem, estimateValue,
     saveOutfit, deleteOutfit,
     randomizeOutfit,
     login, logout, isLoggedIn,

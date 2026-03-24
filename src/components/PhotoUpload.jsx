@@ -1,6 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import { photoUrl } from '../utils/photoUrl';
+import BrandSelect from './BrandSelect';
 
 function BrandLogo({ domain, size = 16 }) {
   const [failed, setFailed] = useState(false);
@@ -83,7 +84,7 @@ function AnalysisCard({ item, onSave }) {
           </div>
           <div>
             <div style={labelStyle}>Brand</div>
-            <input style={fieldStyle} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
+            <BrandSelect value={form.brand} onChange={(val) => setForm({ ...form, brand: val })} style={fieldStyle} />
           </div>
           <div>
             <div style={labelStyle}>Brand Domain</div>
@@ -180,7 +181,7 @@ function AnalysisCard({ item, onSave }) {
 }
 
 export default function PhotoUpload() {
-  const { addItem, analyzeItem, updateItem } = useWardrobe();
+  const { addItem, getItem, updateItem } = useWardrobe();
   const [dragover, setDragover] = useState(false);
   const [queue, setQueue] = useState([]);
   const [processing, setProcessing] = useState(false);
@@ -217,13 +218,28 @@ export default function PhotoUpload() {
       }
     }
 
-    for (const { item, index } of uploaded) {
+    // Poll for server-side analysis completion (server already analyzes after upload)
+    for (const { item } of uploaded) {
       try {
-        const analyzed = await analyzeItem(item.id);
-        setResults((prev) => [...prev, analyzed]);
-        setQueue((prev) => prev.map((q) =>
-          q.itemId === item.id ? { ...q, status: 'done', analysis: analyzed } : q
-        ));
+        let analyzed = null;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          const fresh = await getItem(item.id);
+          if (fresh && !fresh.processingStatus) {
+            analyzed = fresh;
+            break;
+          }
+        }
+        if (analyzed) {
+          setResults((prev) => [...prev, analyzed]);
+          setQueue((prev) => prev.map((q) =>
+            q.itemId === item.id ? { ...q, status: 'done', analysis: analyzed } : q
+          ));
+        } else {
+          setQueue((prev) => prev.map((q) =>
+            q.itemId === item.id ? { ...q, status: 'done', analysis: null } : q
+          ));
+        }
       } catch {
         setQueue((prev) => prev.map((q) =>
           q.itemId === item.id ? { ...q, status: 'done', analysis: null } : q

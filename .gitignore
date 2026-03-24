@@ -5,8 +5,6 @@ dist/
 Thumbs.db
 .env
 
-# Uncomment these to exclude photos from git:
-# photos/originals/*.jpg
-# photos/originals/*.jpeg
-# photos/originals/*.png
-# photos/processed/*.png
+# Local photo cache (originals + processed stored in Supabase)
+photos/originals/
+photos/processed/
