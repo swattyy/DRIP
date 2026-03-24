@@ -1,13 +1,9 @@
 import { useState } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
-import ItemCard from './ItemCard';
-
-const SEASONS = ['spring', 'summer', 'fall', 'winter'];
+import FlatLayViewer from './FlatLayViewer';
 
 export default function Randomizer() {
-  const { items, presets, randomizeOutfit, saveOutfit } = useWardrobe();
-  const [season, setSeason] = useState(null);
-  const [preset, setPreset] = useState(null);
+  const { items, randomizeOutfit, saveOutfit } = useWardrobe();
   const [result, setResult] = useState(null);
   const [spinning, setSpinning] = useState(false);
 
@@ -19,8 +15,7 @@ export default function Randomizer() {
     await new Promise((r) => setTimeout(r, 400));
     try {
       const data = await randomizeOutfit({
-        season, preset,
-        categories: ['top', 'bottom', 'shoes', 'outerwear', 'accessory'],
+        categories: ['accessory', 'top', 'bottom', 'shoes', 'outerwear', 'other'],
       });
       setResult(data.slots);
     } catch (err) { console.error(err); }
@@ -30,14 +25,12 @@ export default function Randomizer() {
   const handleSave = async () => {
     if (!result) return;
     await saveOutfit({
-      name: `Random ${preset || 'fit'} — ${new Date().toLocaleDateString()}`,
-      preset, slots: result,
+      name: `Random fit — ${new Date().toLocaleDateString()}`,
+      slots: result,
     });
   };
 
-  const resultItems = result
-    ? Object.entries(result).map(([slot, id]) => ({ slot, item: getItemById(id) })).filter(({ item }) => item)
-    : [];
+  const filledCount = result ? Object.values(result).filter(Boolean).length : 0;
 
   return (
     <div>
@@ -46,54 +39,59 @@ export default function Randomizer() {
         <p className="text-muted">Let fate pick your fit</p>
       </div>
 
-      <div style={{ marginBottom: '1.5rem' }}>
-        <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>Season</p>
-        <div className="filter-bar">
-          <button className={`filter-chip ${!season ? 'active' : ''}`} onClick={() => setSeason(null)}>Any</button>
-          {SEASONS.map((s) => (
-            <button key={s} className={`filter-chip ${season === s ? 'active' : ''}`}
-              onClick={() => setSeason(s === season ? null : s)}>{s}</button>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ marginBottom: '2rem' }}>
-        <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>Style</p>
-        <div className="filter-bar">
-          <button className={`filter-chip ${!preset ? 'active' : ''}`} onClick={() => setPreset(null)}>Any</button>
-          {presets.map((p) => (
-            <button key={p} className={`filter-chip ${preset === p ? 'active' : ''}`}
-              onClick={() => setPreset(p === preset ? null : p)}>{p}</button>
-          ))}
-        </div>
-      </div>
-
       <button className="btn btn-primary" onClick={handleRandomize}
         disabled={spinning || items.length === 0}
-        style={{ width: '100%', justifyContent: 'center', padding: '1rem', fontSize: '1rem', fontWeight: 600, marginBottom: '2rem' }}>
+        style={{ width: '100%', justifyContent: 'center', padding: '1rem',
+          fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.2em', marginBottom: '2.5rem' }}>
         {spinning ? 'ROLLING...' : 'RANDOMIZE'}
       </button>
 
-      {resultItems.length > 0 && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h3>Your Random Fit</h3>
-            <button className="btn btn-secondary" onClick={handleSave}>Save This</button>
+      {result && filledCount > 0 && (
+        <div className="build-result-layout">
+          <div className="build-flatlay-col">
+            <FlatLayViewer slots={result} getItemById={getItemById} />
           </div>
-          <div className="item-grid">
-            {resultItems.map(({ slot, item }) => (
-              <div key={slot}>
-                <div style={{ fontSize: '0.75rem', color: 'var(--accent)', marginBottom: '0.375rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{slot}</div>
-                <ItemCard item={item} compact />
-              </div>
-            ))}
+          <div className="build-details-col">
+            <div style={{ marginBottom: '1.5rem' }}>
+              <h3 style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6875rem', fontWeight: 800,
+                letterSpacing: '0.2em', textTransform: 'uppercase', marginBottom: '0.375rem' }}>
+                YOUR FIT
+              </h3>
+              <div style={{ width: 24, height: 2, background: 'var(--text-primary)' }} />
+            </div>
+            {Object.entries(result).filter(([, id]) => id).map(([slot, id]) => {
+              const item = getItemById(id);
+              if (!item) return null;
+              return (
+                <div key={slot} style={{ marginBottom: '1rem', paddingBottom: '1rem',
+                  borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.5625rem', fontWeight: 700,
+                    letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--text-muted)',
+                    marginBottom: '0.25rem' }}>{slot}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 600,
+                    letterSpacing: '0.08em', textTransform: 'uppercase' }}>{item.name}</div>
+                  {item.brand && (
+                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)',
+                      marginTop: '0.125rem' }}>{item.brand}</div>
+                  )}
+                </div>
+              );
+            })}
+            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem' }}>
+              <button className="btn btn-primary" onClick={handleSave} style={{ flex: 1, justifyContent: 'center' }}>
+                SAVE FIT
+              </button>
+              <button className="btn btn-secondary" onClick={handleRandomize} style={{ flex: 1, justifyContent: 'center' }}>
+                RE-ROLL
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {items.length === 0 && (
         <div className="empty-state">
-          <h3>Nothing to randomize</h3>
+          <h3>Nothing to build</h3>
           <p>Upload some clothing photos first.</p>
         </div>
       )}

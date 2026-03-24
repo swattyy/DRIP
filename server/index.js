@@ -467,7 +467,7 @@ app.delete('/api/outfits/:id', async (req, res) => {
 app.post('/api/randomize', async (req, res) => {
   try {
     const { preset, season, categories } = req.body;
-    const { data: allItems } = await supabase.from('items').select('id, category, season, style');
+    const { data: allItems } = await supabase.from('items').select('id, category, subcategory, season, style');
     let pool = allItems || [];
     if (season) pool = pool.filter((i) => i.season?.includes(season));
     if (preset) pool = pool.filter((i) => i.style?.includes(preset));
@@ -475,7 +475,14 @@ app.post('/api/randomize', async (req, res) => {
     const slots = categories || ['top', 'bottom', 'shoes'];
     const outfit = {};
     for (const slot of slots) {
-      const candidates = pool.filter((i) => i.category === slot);
+      let candidates;
+      if (slot === 'accessory') {
+        candidates = pool.filter((i) => i.category === 'accessory' && i.subcategory === 'hat');
+      } else if (slot === 'other') {
+        candidates = pool.filter((i) => i.category === 'accessory' && i.subcategory === 'watch');
+      } else {
+        candidates = pool.filter((i) => i.category === slot);
+      }
       if (candidates.length > 0) {
         outfit[slot] = candidates[Math.floor(Math.random() * candidates.length)].id;
       }

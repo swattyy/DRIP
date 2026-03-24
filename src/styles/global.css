@@ -99,10 +99,21 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   font-size: 1.125rem;
   position: relative; top: 2px;
 }
+.nav-title-group {
+  display: flex; flex-direction: column; gap: 0;
+}
 .nav-title {
   font-size: 1.25rem; font-weight: 800; letter-spacing: 0.3em;
   font-family: var(--font-mono);
   color: var(--text-primary);
+  line-height: 1;
+}
+.nav-author {
+  font-family: var(--font-mono);
+  font-size: 0.5rem; font-weight: 400;
+  letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1; margin-top: 0.25rem;
 }
 .nav-docs-btn {
   font-family: var(--font-mono);
@@ -441,6 +452,123 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   font-size: 0.75rem; font-weight: 700; letter-spacing: 0.2em;
   text-transform: uppercase; font-family: var(--font-mono);
   color: var(--text-secondary); margin-bottom: 0.5rem;
+}
+
+/* ─── Stats Dashboard ───────────────────────────────────── */
+
+.stat-hero-row {
+  display: flex; gap: 0; margin-bottom: 3rem;
+  border-top: 2px solid var(--text-primary);
+  border-bottom: 2px solid var(--text-primary);
+}
+.stat-number {
+  flex: 1; padding: 1.75rem 1.5rem;
+  border-right: 1px solid var(--border);
+}
+.stat-number:last-child { border-right: none; }
+.stat-number-value {
+  font-family: var(--font-mono); font-size: 1.75rem; font-weight: 800;
+  letter-spacing: -0.02em; line-height: 1;
+  margin-bottom: 0.5rem;
+}
+.stat-number-label {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+.stat-number-sub {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 500;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-secondary); margin-top: 0.375rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.stat-grid {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 2.5rem;
+}
+@media (max-width: 900px) {
+  .stat-hero-row { flex-wrap: wrap; }
+  .stat-number { min-width: 50%; border-bottom: 1px solid var(--border); }
+  .stat-grid { grid-template-columns: 1fr; }
+}
+
+.stat-card {
+  animation: slideUp 0.4s ease both;
+}
+.stat-card-header {
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 800;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  padding-bottom: 0.75rem; margin-bottom: 1.25rem;
+  border-bottom: 2px solid var(--text-primary);
+}
+
+.hbar-list { display: flex; flex-direction: column; gap: 0.625rem; }
+.hbar-row { display: flex; align-items: center; gap: 0.75rem; }
+.hbar-label {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--text-secondary); width: 90px; flex-shrink: 0;
+}
+.hbar-track {
+  flex: 1; height: 18px; background: var(--bg-secondary);
+  position: relative; overflow: hidden;
+}
+.hbar-fill {
+  height: 100%; background: var(--text-primary);
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.hbar-value {
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700;
+  letter-spacing: 0.1em; width: 60px; text-align: right; flex-shrink: 0;
+}
+
+.rank-list { display: flex; flex-direction: column; gap: 0; }
+.rank-item {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.rank-item:last-child { border-bottom: none; }
+.rank-pos {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 800;
+  letter-spacing: 0.1em; color: var(--text-muted); width: 20px; flex-shrink: 0;
+}
+.rank-label {
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  flex-shrink: 0; width: 140px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rank-bar-wrap {
+  flex: 1; height: 10px; background: var(--bg-secondary);
+  position: relative; overflow: hidden;
+}
+.rank-bar {
+  height: 100%; background: var(--text-primary);
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.rank-value {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.1em; color: var(--text-secondary);
+  width: 50px; text-align: right; flex-shrink: 0;
+}
+
+/* ─── Build / Randomizer Result ─────────────────────────── */
+
+.build-result-layout {
+  display: grid; grid-template-columns: 420px 1fr; gap: 3rem; align-items: start;
+  animation: slideUp 0.4s ease both;
+}
+.build-flatlay-col {
+  position: sticky; top: 88px;
+}
+.build-details-col {
+  padding-top: 1rem;
+}
+@media (max-width: 900px) {
+  .build-result-layout { grid-template-columns: 1fr; gap: 2rem; }
+  .build-flatlay-col { position: static; }
 }
 
 /* ─── Scrollbar ──────────────────────────────────────────── */

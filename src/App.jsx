@@ -5,6 +5,7 @@ import OutfitBuilder from './components/OutfitBuilder';
 import SavedOutfits from './components/SavedOutfits';
 import Randomizer from './components/Randomizer';
 import PhotoUpload from './components/PhotoUpload';
+import Stats from './components/Stats';
 import LoginModal from './components/LoginModal';
 import { useWardrobe } from './hooks/useWardrobe';
 
@@ -16,16 +17,20 @@ export default function App() {
     <div className="app">
       <nav className="nav">
         <div className="nav-brand">
-          <span className="nav-title">D.R.I.P.</span>
+          <div className="nav-title-group">
+            <span className="nav-title">D.R.I.P.</span>
+            <span className="nav-author">Skyler Watson</span>
+          </div>
           <a href="/DRIP-Report.pdf" target="_blank" rel="noopener noreferrer" className="nav-docs-btn">DOCS</a>
           <span className="nav-subtitle">Digital Registry of Items & Pairings</span>
         </div>
         <div className="nav-links">
           <NavLink to="/" end>Wardrobe</NavLink>
-          <NavLink to="/upload">Upload</NavLink>
           <NavLink to="/builder">Builder</NavLink>
           <NavLink to="/outfits">Outfits</NavLink>
           <NavLink to="/randomize">Randomize</NavLink>
+          <NavLink to="/stats">Stats</NavLink>
+          <NavLink to="/upload">Upload</NavLink>
           {isLoggedIn ? (
             <button onClick={logout} style={{
               padding: '0.375rem 0.75rem', fontSize: '0.6875rem', fontWeight: 600,
@@ -45,10 +50,11 @@ export default function App() {
       <main className="main">
         <Routes>
           <Route path="/" element={<Wardrobe />} />
-          <Route path="/upload" element={<PhotoUpload />} />
           <Route path="/builder" element={<OutfitBuilder />} />
           <Route path="/outfits" element={<SavedOutfits />} />
           <Route path="/randomize" element={<Randomizer />} />
+          <Route path="/stats" element={<Stats />} />
+          <Route path="/upload" element={<PhotoUpload />} />
         </Routes>
       </main>
 
