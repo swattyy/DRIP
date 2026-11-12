@@ -8,3 +8,22 @@ Thumbs.db
 # Local photo cache (originals + processed stored in Supabase)
 photos/originals/
 photos/processed/
+
+# --- added when moving off OneDrive (2026-11-12) ---
+node_modules/
+.venv/
+venv/
+__pycache__/
+.next/
+.tools/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*secret*
+*.mem
+*.7z
+*.img
+evidence/
