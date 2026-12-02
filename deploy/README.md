@@ -27,10 +27,11 @@ The share holds `originals/`, `processed/`, `web/` (WebP grid copies), `db-backu
 ## Updating the code
 
 ```sh
-# from a checkout on the laptop
-tar --exclude=node_modules --exclude=dist --exclude=recovery --exclude=photos --exclude=.git -cf - . \
-  | ssh server 'tar -xf - -C /opt/drip'
-ssh server 'cd /opt/drip && docker compose build && sudo systemctl restart drip'
+# from a checkout on the laptop: ship the committed tree (git archive keeps LF line endings;
+# a tar of a Windows working copy would send CRLF and break the shell scripts)
+git -c core.autocrlf=false archive HEAD | ssh server 'tar -xf - -C /opt/drip'
+ssh server 'cd /opt/drip && docker compose build app && sudo docker compose up -d app'
+# rebuild bg the same way only when Dockerfile.bg or server/bg-service.py changed
 ```
 
 ## Common tasks
