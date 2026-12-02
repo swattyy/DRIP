@@ -42,10 +42,16 @@ ssh server 'cd /opt/drip && docker compose build && sudo systemctl restart drip'
 
 ## First-time setup (done 2026-12-01)
 
-1. `drip-nas-setup.py` (run on the NAS with sudo) created the `DRIP` share (checksums, 50 GB quota, hidden),
-   the non-admin `drip-svc` account (RW on DRIP only, no access to other shares, SMB only) and the snapshot schedule.
-2. `deploy/drip-nas-cutover.sh` mounted the share, copied the photos from the Supabase export with sha256 checks,
-   and enabled `drip.service` and `drip-backup.timer`.
+`deploy/drip-nas-setup.ps1` (run on the laptop) ran steps 1 and 2 in one go after one NAS sudo password.
+
+1. `deploy/drip-nas-setup.py` (run on the NAS with sudo) created the `DRIP` share (data checksums, 50 GB quota,
+   hidden, admin-only recycle bin), the non-admin `drip-svc` account (RW on DRIP, NA on every other share,
+   `/sbin/nologin`) and a daily 03:30 snapshot schedule copied from Media. Its log is `~swatyy/drip-nas-setup.log`.
+   It could not read app-privilege rules through the API, so limiting `drip-svc` to SMB is a DSM step:
+   Control Panel > User & Group > drip-svc > Edit > Applications: deny everything except SMB.
+2. `deploy/drip-nas-cutover.sh` mounted the share, copied the photos from the Supabase export with sha256 checks
+   (261 files, plus 80 older local versions and metadata snapshots in `archive/`), and enabled `drip.service`
+   and `drip-backup.timer`.
 3. `scripts/seed-from-export.js` loaded the 72 items and 11 outfits exported from Supabase.
 
 ## Background removal model
