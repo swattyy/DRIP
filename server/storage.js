@@ -54,18 +54,35 @@ export async function removeKey(key) {
   if (web) await fs.unlink(keyPath(web)).catch(() => {});
 }
 
-// Small WebP copy used by grids, so the browser doesn't pull 20 MB PNGs.
+// Small WebP copy used by grids and flat-lays, so the browser doesn't pull 20 MB PNGs.
+// Cutouts are cropped to the item (transparent margins trimmed), so every piece fills its tile
+// the same way regardless of how the original photo was framed. ".t" marks the trimmed version.
 export function webKeyFor(key) {
   if (!key) return null;
   const [dir, file] = key.split('/');
   if (dir !== 'processed' && dir !== 'originals') return null;
-  return `web/${dir}-${file.replace(/\.[^.]+$/, '')}.webp`;
+  return `web/${dir}-${file.replace(/\.[^.]+$/, '')}.t.webp`;
 }
 
 export async function makeWebCopy(key) {
   const web = webKeyFor(key);
   if (!web) return null;
-  const out = await sharp(keyPath(key)).rotate().resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
+  const input = keyPath(key);
+  const meta = await sharp(input).metadata();
+  let img = sharp(input).rotate();
+  if (meta.hasAlpha) {
+    try {
+      // Shrink first (trimming a 20 MB PNG at full size is slow), then crop to the item and add a small margin.
+      const small = await sharp(input).rotate()
+        .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+      const { data, info } = await sharp(small).trim({ threshold: 8 }).png().toBuffer({ resolveWithObject: true });
+      const pad = Math.max(2, Math.round(Math.max(info.width, info.height) * 0.02));
+      img = sharp(data).extend({ top: pad, bottom: pad, left: pad, right: pad, background: { r: 0, g: 0, b: 0, alpha: 0 } });
+    } catch {
+      img = sharp(input).rotate(); // fully transparent or uniform image: keep as is
+    }
+  }
+  const out = await img.resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 82, alphaQuality: 90 }).toBuffer();
   await writeKey(web, out);
   return web;

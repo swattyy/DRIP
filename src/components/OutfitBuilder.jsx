@@ -86,26 +86,19 @@ function PickerPanel({ activeSlot, setActiveSlot, items, slots, onPick, getAvail
             {t.label}
           </button>
         ))}
+        {showClear && (
+          <button className="filter-chip filter-chip-clear" onClick={() => onClear(clearSlot)}>
+            Clear {SLOT_CONFIG[clearSlot]?.label || clearSlot}
+          </button>
+        )}
       </div>
       <div className="picker-grid">
-        {showClear && (
-          <div onClick={() => onClear(clearSlot)} style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            aspectRatio: '1', border: '1.5px dashed var(--border)', cursor: 'pointer',
-            transition: 'all 0.15s ease',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--danger)'; e.currentTarget.style.color = 'var(--danger)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.5625rem', fontWeight: 700,
-              letterSpacing: '0.12em', color: 'inherit' }}>CLEAR</span>
-          </div>
-        )}
         {filtered.map((item) => (
           <div key={item.id} onClick={() => handleItemClick(item)}>
             <ItemCard item={item} compact />
           </div>
         ))}
-        {filtered.length === 0 && !showClear && (
+        {filtered.length === 0 && (
           <p className="text-muted" style={{ fontSize: '0.6875rem', gridColumn: '1/-1',
             textAlign: 'center', padding: '2rem', fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
             NO ITEMS
@@ -122,6 +115,7 @@ export default function OutfitBuilder() {
   const [slots, setSlots] = useState({ top: null, bottom: null, shoes: null, outerwear: null, accessory: null, other: null });
   const [activeSlot, setActiveSlot] = useState(null);
   const [outfitName, setOutfitName] = useState('');
+  const [saveMsg, setSaveMsg] = useState('');
 
   useEffect(() => {
     const loaded = location.state?.loadOutfit;
@@ -138,9 +132,14 @@ export default function OutfitBuilder() {
   const handleSlotClick = (slotKey) => setActiveSlot(activeSlot === slotKey ? null : slotKey);
   const handleSave = async () => {
     if (filledCount === 0) return;
-    await saveOutfit({ name: outfitName || 'Untitled Outfit', slots });
-    setSlots({ top: null, bottom: null, shoes: null, outerwear: null, accessory: null, other: null });
-    setOutfitName('');
+    try {
+      await saveOutfit({ name: outfitName.trim() || 'Untitled Outfit', slots });
+      setSlots({ top: null, bottom: null, shoes: null, outerwear: null, accessory: null, other: null });
+      setOutfitName('');
+      setSaveMsg('Saved to Outfits.');
+    } catch (err) {
+      setSaveMsg(err.message === 'AUTH_REQUIRED' ? 'Log in (top right) to save outfits.' : 'Could not save the outfit.');
+    }
   };
   const getItemById = (id) => items.find((i) => i.id === id);
   const getAvailable = (slotKey) => {
@@ -165,7 +164,7 @@ export default function OutfitBuilder() {
       <div className="builder-layout">
         <div className="builder-mannequin-col">
           <FlatLayViewer slots={slots} getItemById={getItemById}
-            onSlotClick={handleSlotClick} activeSlot={activeSlot} />
+            onSlotClick={handleSlotClick} activeSlot={activeSlot} maxScale={0.95} />
 
           <div className="builder-slot-list">
             {Object.entries(SLOT_CONFIG).map(([key, cfg]) => {
@@ -191,6 +190,7 @@ export default function OutfitBuilder() {
               style={{ flex: 1 }} />
             <button className="btn btn-primary" onClick={handleSave} disabled={filledCount === 0}>SAVE</button>
           </div>
+          {saveMsg && <p className="form-note">{saveMsg}</p>}
         </div>
 
         <PickerPanel

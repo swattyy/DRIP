@@ -35,7 +35,7 @@ export default function ItemDetail({ item, onClose }) {
     onClose?.();
   };
 
-  const photoSrc = item.photo?.processed || item.photo?.original;
+  const photoSrc = item.photo?.thumb || item.photo?.processed || item.photo?.original;
 
   return (
     <div style={{
@@ -52,7 +52,7 @@ export default function ItemDetail({ item, onClose }) {
 
         {photoSrc && (
           <div style={{
-            height: 220, background: 'var(--bg-secondary)',
+            height: 280, background: 'var(--bg-secondary)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             marginBottom: '1.5rem', padding: '1.5rem',
             position: 'relative',

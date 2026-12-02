@@ -487,16 +487,28 @@ app.listen(PORT, () => {
   backfillWebCopies().catch((err) => console.error('  Web copy backfill failed:', err.message));
 });
 
-// Make any missing grid-size WebP copies (e.g. after importing photos).
+// Make any missing grid-size WebP copies (e.g. after importing photos, or after the web copy format
+// changes), then remove web copies nothing points at any more.
 async function backfillWebCopies() {
+  const before = [...webCopies]; // only these may be removed; uploads during the backfill add new ones
   const rows = await query('SELECT photo_original, photo_processed FROM items');
+  const wanted = new Set();
   let made = 0;
   for (const r of rows) {
     const key = r.photo_processed || r.photo_original;
     const web = webKeyFor(key);
-    if (!web || webCopies.has(web) || !existsSync(keyPath(key))) continue;
+    if (!web) continue;
+    wanted.add(web);
+    if (webCopies.has(web) || !existsSync(keyPath(key))) continue;
     await addWebCopy(key);
     made++;
   }
-  if (made) console.log(`  Made ${made} web copies`);
+  let removed = 0;
+  for (const web of before) {
+    if (wanted.has(web)) continue;
+    await fs.unlink(keyPath(web)).catch(() => {});
+    webCopies.delete(web);
+    removed++;
+  }
+  if (made || removed) console.log(`  Web copies: made ${made}, removed ${removed} unused`);
 }

@@ -23,6 +23,9 @@ export default function Wardrobe() {
   // Category display order: accessory (hats), top, bottom, outerwear, shoes, then rest
   const CATEGORY_ORDER = ['accessory', 'top', 'bottom', 'outerwear', 'shoes', 'dress', 'activewear', 'swimwear', 'underwear', 'other'];
 
+  const categoryRank = (c) => { const i = CATEGORY_ORDER.indexOf(c); return i < 0 ? 99 : i; };
+  const GROUP_LABELS = { accessory: 'Accessories', top: 'Tops', bottom: 'Bottoms', outerwear: 'Outerwear', shoes: 'Shoes', dress: 'Dresses', other: 'Other' };
+
   const sorted = [...items].sort((a, b) => {
     if (priceSort) {
       const va = Number(a.estimatedValue) || 0;
@@ -30,8 +33,8 @@ export default function Wardrobe() {
       return priceSort === 'high' ? vb - va : va - vb;
     }
     // Default: group by category order, then newest first within each group
-    const catA = CATEGORY_ORDER.indexOf(a.category) ?? 99;
-    const catB = CATEGORY_ORDER.indexOf(b.category) ?? 99;
+    const catA = categoryRank(a.category);
+    const catB = categoryRank(b.category);
     if (catA !== catB) return catA - catB;
     return new Date(b.dateAdded) - new Date(a.dateAdded);
   });
@@ -41,6 +44,16 @@ export default function Wardrobe() {
     if (activeColor && item.colors?.name !== activeColor) return false;
     return true;
   });
+
+  // Default view: one section per category. Price sort or a category filter shows one flat grid.
+  const groups = priceSort || activeCategory
+    ? [{ key: 'all', label: null, items: filtered }]
+    : filtered.reduce((acc, item) => {
+        const last = acc[acc.length - 1];
+        if (last && last.key === item.category) last.items.push(item);
+        else acc.push({ key: item.category, label: GROUP_LABELS[item.category] || item.category, items: [item] });
+        return acc;
+      }, []);
 
   const totalValue = items.reduce((sum, i) => sum + (Number(i.estimatedValue) || 0), 0);
   const processingCount = items.filter((i) => i.processingStatus).length;
@@ -136,16 +149,35 @@ export default function Wardrobe() {
       )}
 
       {filtered.length > 0 ? (
-        <div className="item-grid">
-          {filtered.map((item) => (
-            <ItemCard key={item.id} item={item} onClick={setSelectedItem}
-              showLogo={showLogos} showPrice={showPrices} />
-          ))}
-        </div>
+        groups.map((group) => (
+          <section key={group.key} className="item-group">
+            {group.label && (
+              <div className="item-group-header">
+                <span>{group.label}</span>
+                <span className="item-group-count">{group.items.length}</span>
+              </div>
+            )}
+            <div className="item-grid">
+              {group.items.map((item) => (
+                <ItemCard key={item.id} item={item} onClick={setSelectedItem}
+                  showLogo={showLogos} showPrice={showPrices} />
+              ))}
+            </div>
+          </section>
+        ))
       ) : (
         <div className="empty-state">
-          <h3>No items yet</h3>
-          <p>Upload photos or ask Claude Code to analyze your clothing folder.</p>
+          {items.length ? (
+            <>
+              <h3>Nothing matches</h3>
+              <p>No pieces match these filters.</p>
+            </>
+          ) : (
+            <>
+              <h3>No items yet</h3>
+              <p>Upload photos to start your wardrobe.</p>
+            </>
+          )}
         </div>
       )}
 

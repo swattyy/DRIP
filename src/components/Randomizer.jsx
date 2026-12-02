@@ -2,18 +2,23 @@ import { useState } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import FlatLayViewer from './FlatLayViewer';
 
+const SLOT_ORDER = ['accessory', 'top', 'outerwear', 'bottom', 'shoes', 'other'];
+const SLOT_LABEL = { accessory: 'Hat', top: 'Top', outerwear: 'Outerwear', bottom: 'Bottom', shoes: 'Shoes', other: 'Watch' };
+
 export default function Randomizer() {
   const { items, randomizeOutfit, saveOutfit } = useWardrobe();
   const [result, setResult] = useState(null);
   const [spinning, setSpinning] = useState(false);
   const [includeJacket, setIncludeJacket] = useState(true);
   const [includeHat, setIncludeHat] = useState(true);
+  const [saveMsg, setSaveMsg] = useState('');
 
   const getItemById = (id) => items.find((i) => i.id === id);
 
   const handleRandomize = async () => {
     setSpinning(true);
     setResult(null);
+    setSaveMsg('');
     await new Promise((r) => setTimeout(r, 400));
     try {
       const cats = ['top', 'bottom', 'shoes', 'other'];
@@ -27,10 +32,15 @@ export default function Randomizer() {
 
   const handleSave = async () => {
     if (!result) return;
-    await saveOutfit({
-      name: `Random fit — ${new Date().toLocaleDateString()}`,
-      slots: result,
-    });
+    try {
+      await saveOutfit({
+        name: `Random fit — ${new Date().toLocaleDateString()}`,
+        slots: result,
+      });
+      setSaveMsg('Saved to Outfits.');
+    } catch (err) {
+      setSaveMsg(err.message === 'AUTH_REQUIRED' ? 'Log in (top right) to save outfits.' : 'Could not save the outfit.');
+    }
   };
 
   const filledCount = result ? Object.values(result).filter(Boolean).length : 0;
@@ -63,7 +73,7 @@ export default function Randomizer() {
       {result && filledCount > 0 && (
         <div className="build-result-layout">
           <div className="build-flatlay-col">
-            <FlatLayViewer slots={result} getItemById={getItemById} />
+            <FlatLayViewer slots={result} getItemById={getItemById} maxScale={1} />
           </div>
           <div className="build-details-col">
             <div style={{ marginBottom: '1.5rem' }}>
@@ -73,15 +83,15 @@ export default function Randomizer() {
               </h3>
               <div style={{ width: 24, height: 2, background: 'var(--text-primary)' }} />
             </div>
-            {Object.entries(result).filter(([, id]) => id).map(([slot, id]) => {
-              const item = getItemById(id);
+            {SLOT_ORDER.filter((slot) => result[slot]).map((slot) => {
+              const item = getItemById(result[slot]);
               if (!item) return null;
               return (
                 <div key={slot} style={{ marginBottom: '1rem', paddingBottom: '1rem',
                   borderBottom: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.5625rem', fontWeight: 700,
                     letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--text-muted)',
-                    marginBottom: '0.25rem' }}>{slot === 'other' ? 'watch' : slot}</div>
+                    marginBottom: '0.25rem' }}>{SLOT_LABEL[slot]}</div>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 600,
                     letterSpacing: '0.08em', textTransform: 'uppercase' }}>{item.name}</div>
                   {item.brand && (
@@ -99,6 +109,7 @@ export default function Randomizer() {
                 RE-ROLL
               </button>
             </div>
+            {saveMsg && <p className="form-note">{saveMsg}</p>}
           </div>
         </div>
       )}
