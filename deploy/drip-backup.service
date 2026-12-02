@@ -1,0 +1,9 @@
+[Unit]
+Description=DRIP nightly database dump to the NAS
+Requires=drip.service
+After=drip.service
+RequiresMountsFor=/mnt/nas-drip
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/drip-backup

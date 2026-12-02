@@ -39,7 +39,7 @@ function ProcessingOverlay({ status }) {
 
 export default function ItemCard({ item, onClick, showLogo = false, showPrice = false }) {
   const [imgError, setImgError] = useState(false);
-  const photoSrc = item.photo?.processed || item.photo?.original;
+  const photoSrc = item.photo?.thumb || item.photo?.processed || item.photo?.original;
   const isProcessing = !!item.processingStatus;
 
   return (

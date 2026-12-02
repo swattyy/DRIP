@@ -1,35 +1,40 @@
 import 'dotenv/config';
 import express from 'express';
-import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
+import os from 'os';
 import fs from 'fs/promises';
-import { existsSync, mkdirSync } from 'fs';
-import { execFile, spawn } from 'child_process';
-import { createInterface } from 'readline';
-import { v4 as uuidv4 } from 'uuid';
+import { existsSync } from 'fs';
+import { randomUUID } from 'crypto';
 import convert from 'heic-convert';
-import { createClient } from '@supabase/supabase-js';
+import { pool, initSchema, query, one, insert, update, ITEM_COLUMNS, OUTFIT_COLUMNS } from './db.js';
+import {
+  PHOTO_ROOT, assertStorageMounted, ensureDirs, keyPath, moveIntoKey, writeKey, removeKey,
+  webKeyFor, makeWebCopy,
+} from './storage.js';
+import { requireAuth, loginHandler, logoutHandler, sessionHandler } from './auth.js';
+import { analyzeItemPhoto, estimateValue, aiEnabled, aiStatus } from './ai.js';
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = Number(process.env.PORT || 3001);
+const BG_URL = process.env.BG_URL || ''; // e.g. http://bg:8000/remove
 
-// ─── Supabase ──────────────────────────────────────────────
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_ANON_KEY
-);
+assertStorageMounted();
+await ensureDirs();
+await initSchema();
 
-const STORAGE_URL = `${process.env.SUPABASE_URL}/storage/v1/object/public/photos`;
-
-// ─── Local dirs (still needed for temp upload + bg removal) ─
-['photos/originals', 'photos/processed'].forEach((dir) => {
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-});
+// Cache of which web copies exist, so listing the wardrobe doesn't stat every file over SMB.
+const webCopies = new Set((await fs.readdir(path.join(PHOTO_ROOT, 'web'))).map((f) => `web/${f}`));
 
 // ─── Helpers: DB row <-> client format ──────────────────────
 
+function photoPath(key) {
+  return key ? `photos/${key}` : null; // photoUrl() on the client prepends "/"
+}
+
 function toClientFormat(row) {
+  const main = row.photo_processed || row.photo_original;
+  const web = webKeyFor(main);
   return {
     id: row.id,
     name: row.name,
@@ -44,8 +49,9 @@ function toClientFormat(row) {
     location: row.location,
     notes: row.notes,
     photo: {
-      original: row.photo_original ? `${STORAGE_URL}/${row.photo_original}` : null,
-      processed: row.photo_processed ? `${STORAGE_URL}/${row.photo_processed}` : null,
+      original: photoPath(row.photo_original),
+      processed: photoPath(row.photo_processed),
+      thumb: web && webCopies.has(web) ? photoPath(web) : null,
     },
     nfcTagId: row.nfc_tag_id,
     tags: row.tags,
@@ -59,202 +65,129 @@ function toClientFormat(row) {
   };
 }
 
+const outfitToClient = (o) => ({ ...o, dateCreated: o.date_created });
+
 function toDbFormat(body) {
   const row = {};
-  if (body.name !== undefined) row.name = body.name;
-  if (body.category !== undefined) row.category = body.category;
-  if (body.subcategory !== undefined) row.subcategory = body.subcategory;
+  const map = {
+    name: 'name', category: 'category', subcategory: 'subcategory', brand: 'brand', brandDomain: 'brand_domain',
+    season: 'season', style: 'style', material: 'material', location: 'location', notes: 'notes',
+    nfcTagId: 'nfc_tag_id', tags: 'tags', estimatedValue: 'estimated_value', valueReason: 'value_reason',
+    estimatedYear: 'estimated_year', wearCount: 'wear_count', lastWorn: 'last_worn', processingStatus: 'processing_status',
+  };
+  for (const [k, col] of Object.entries(map)) if (body[k] !== undefined) row[col] = body[k];
   if (body.colors) {
     if (body.colors.primary !== undefined) row.color_primary = body.colors.primary;
     if (body.colors.secondary !== undefined) row.color_secondary = body.colors.secondary;
     if (body.colors.name !== undefined) row.color_name = body.colors.name;
   }
-  if (body.brand !== undefined) row.brand = body.brand;
-  if (body.brandDomain !== undefined) row.brand_domain = body.brandDomain;
-  if (body.season !== undefined) row.season = body.season;
-  if (body.style !== undefined) row.style = body.style;
-  if (body.material !== undefined) row.material = body.material;
-  if (body.location !== undefined) row.location = body.location;
-  if (body.notes !== undefined) row.notes = body.notes;
-  if (body.nfcTagId !== undefined) row.nfc_tag_id = body.nfcTagId;
-  if (body.tags !== undefined) row.tags = body.tags;
-  if (body.estimatedValue !== undefined) row.estimated_value = body.estimatedValue;
-  if (body.valueReason !== undefined) row.value_reason = body.valueReason;
-  if (body.estimatedYear !== undefined) row.estimated_year = body.estimatedYear;
-  if (body.wearCount !== undefined) row.wear_count = body.wearCount;
-  if (body.lastWorn !== undefined) row.last_worn = body.lastWorn;
-  if (body.processingStatus !== undefined) row.processing_status = body.processingStatus;
+  if (row.estimated_value !== undefined && row.estimated_value !== null) {
+    const n = Number(row.estimated_value);
+    row.estimated_value = Number.isFinite(n) ? n : null;
+  }
+  if (row.estimated_year != null) row.estimated_year = String(row.estimated_year);
+  for (const col of ['season', 'style', 'tags']) if (row[col] !== undefined && !Array.isArray(row[col])) row[col] = [];
   return row;
 }
 
+const getItem = (id) => one('SELECT * FROM items WHERE id = $1', [id]);
+const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+async function addWebCopy(key) {
+  try {
+    const web = await makeWebCopy(key);
+    if (web) webCopies.add(web);
+  } catch (err) {
+    console.error(`  Web copy failed for ${key}:`, err.message);
+  }
+}
+
 // ─── Middleware ─────────────────────────────────────────────
-app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-// Keep local photo serving as fallback
-app.use('/photos', express.static(path.resolve('photos')));
+app.set('trust proxy', 'loopback, uniquelocal');
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+
+for (const dir of ['originals', 'processed', 'web']) {
+  app.use(`/photos/${dir}`, express.static(path.join(PHOTO_ROOT, dir), { maxAge: '1d', dotfiles: 'ignore', index: false }));
+}
 
 // ─── Auth ──────────────────────────────────────────────────
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '<retired-password>';
+app.use('/api', requireAuth);
+app.post('/api/login', loginHandler);
+app.post('/api/logout', logoutHandler);
+app.get('/api/session', sessionHandler);
 
-app.post('/api/login', (req, res) => {
-  if (req.body.password === ADMIN_PASSWORD) {
-    res.json({ token: Buffer.from(ADMIN_PASSWORD).toString('base64') });
-  } else {
-    res.status(401).json({ error: 'Wrong password' });
+app.get('/api/health', async (req, res) => {
+  try {
+    assertStorageMounted();
+    await pool.query('SELECT 1');
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(503).json({ ok: false, error: err.message });
   }
 });
 
-function requireAuth(req, res, next) {
-  if (req.method === 'GET') return next();
-  if (req.path === '/login') return next();
-  if (!process.env.ADMIN_PASSWORD) return next();
-  // Only lock down uploads and deletes — everything else is open
-  const isUpload = req.method === 'POST' && req.path === '/items';
-  const isDelete = req.method === 'DELETE';
-  if (!isUpload && !isDelete) return next();
-  const token = req.headers.authorization?.replace('Bearer ', '');
-  if (token && Buffer.from(token, 'base64').toString() === ADMIN_PASSWORD) return next();
-  res.status(401).json({ error: 'Login required' });
-}
-
-app.use('/api', requireAuth);
-
-// ─── Multer ────────────────────────────────────────────────
-const storage = multer.diskStorage({
-  destination: 'photos/originals/',
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, `${uuidv4()}${ext}`);
-  },
+// ─── Uploads ───────────────────────────────────────────────
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: os.tmpdir(),
+    filename: (req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype) || /\.(heic|heif)$/i.test(file.originalname)),
 });
-const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 } });
-
-const HEIC_EXTS = ['.heic', '.heif'];
 
 async function convertToJpeg(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (!HEIC_EXTS.includes(ext)) return filePath;
-  const inputBuffer = await fs.readFile(filePath);
-  const outputBuffer = await convert({ buffer: inputBuffer, format: 'JPEG', quality: 0.9 });
+  if (!/\.(heic|heif)$/i.test(filePath)) return filePath;
+  const outputBuffer = await convert({ buffer: await fs.readFile(filePath), format: 'JPEG', quality: 0.9 });
   const jpegPath = filePath.replace(/\.[^.]+$/, '.jpg');
   await fs.writeFile(jpegPath, Buffer.from(outputBuffer));
   await fs.unlink(filePath);
   return jpegPath;
 }
 
-// ─── Upload to Supabase Storage ────────────────────────────
-
-async function uploadToStorage(localPath, storagePath) {
-  const fileBuffer = await fs.readFile(localPath);
-  const ext = path.extname(localPath).toLowerCase();
-  const contentType = ext === '.png' ? 'image/png' : 'image/jpeg';
-  const { error } = await supabase.storage.from('photos').upload(storagePath, fileBuffer, { contentType, upsert: true });
-  if (error) console.error(`  Storage upload failed ${storagePath}:`, error.message);
-  return error ? null : storagePath;
+// ─── Background removal (bg container, BiRefNet) ──────────
+async function removeBackground(originalKey) {
+  if (!BG_URL) throw new Error('BG_URL not configured');
+  const input = await fs.readFile(keyPath(originalKey));
+  const r = await fetch(BG_URL, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: input });
+  if (!r.ok) throw new Error(`bg service ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const png = Buffer.from(await r.arrayBuffer());
+  const procKey = `processed/${path.basename(originalKey).replace(/\.[^.]+$/, '.png')}`;
+  await writeKey(procKey, png);
+  return procKey;
 }
 
-// ─── Background Removal (persistent BiRefNet worker) ───────
-
-let bgWorker = null;
-let bgWorkerReady = false;
-let bgQueue = [];
-
-function startBgWorker() {
-  const workerPath = path.resolve('server/bg-worker.py');
-  if (!existsSync(workerPath)) {
-    console.log('  bg-worker.py not found, bg removal disabled');
-    return;
-  }
-  try {
-    bgWorker = spawn('python', [workerPath], { stdio: ['pipe', 'pipe', 'pipe'] });
-  } catch {
-    console.log('  Python not available, bg removal disabled');
-    return;
-  }
-  bgWorker.on('error', () => {
-    console.log('  Python not available, bg removal disabled');
-    bgWorker = null;
-  });
-  const rl = createInterface({ input: bgWorker.stdout });
-  rl.on('line', (line) => {
-    try {
-      const msg = JSON.parse(line);
-      if (msg.status === 'ready') {
-        bgWorkerReady = true;
-        console.log('  BiRefNet worker ready');
-        while (bgQueue.length > 0) {
-          const { orig, proc, resolve, reject } = bgQueue.shift();
-          sendToBgWorker(orig, proc, resolve, reject);
-        }
-      } else if (msg.status === 'ok' || msg.status === 'error') {
-        if (bgWorker._pending) {
-          const { resolve, reject } = bgWorker._pending;
-          bgWorker._pending = null;
-          if (msg.status === 'ok') resolve(msg.output);
-          else reject(new Error(msg.error));
-          if (bgQueue.length > 0) {
-            const next = bgQueue.shift();
-            sendToBgWorker(next.orig, next.proc, next.resolve, next.reject);
-          }
-        }
-      }
-    } catch {}
-  });
-  bgWorker.stderr.on('data', (data) => {
-    const msg = data.toString().trim();
-    if (msg && !msg.includes('FutureWarning') && !msg.includes('UserWarning')) {
-      console.error('  bg-worker:', msg);
-    }
-  });
-  bgWorker.on('close', (code) => {
-    bgWorkerReady = false;
-    bgWorker = null;
-    if (code === null || code === 0) {
-      console.log('  bg-worker exited, restarting...');
-      setTimeout(startBgWorker, 2000);
-    } else {
-      console.log('  bg-worker exited with code ' + code + ', bg removal disabled');
-    }
-  });
+function analysisToDb(analysis) {
+  const updates = toDbFormat(analysis);
+  if (analysis.brandDomain) updates.brand_domain = analysis.brandDomain;
+  if (analysis.valueReason) updates.value_reason = analysis.valueReason;
+  if (analysis.notes) updates.notes = analysis.notes;
+  return updates;
 }
 
-function sendToBgWorker(orig, proc, resolve, reject) {
-  bgWorker._pending = { resolve, reject };
-  bgWorker.stdin.write(JSON.stringify({ input: orig, output: proc }) + '\n');
+async function analyzeAndSave(id) {
+  const item = await getItem(id);
+  if (!item) throw new Error('Item not found');
+  const key = item.photo_processed || item.photo_original;
+  if (!key) throw new Error('Item has no photo');
+  const analysis = await analyzeItemPhoto(keyPath(key));
+  const updated = await update('items', id, { ...analysisToDb(analysis), processing_status: null }, ITEM_COLUMNS);
+  console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
+  return updated;
 }
-
-function removeBackground(originalPath, processedPath) {
-  return new Promise((resolve, reject) => {
-    if (!bgWorker) {
-      const script = `from rembg import remove, new_session; from PIL import Image; s=new_session("birefnet-general"); out=remove(Image.open(r"${originalPath}"), session=s); out.save(r"${processedPath}")`;
-      execFile('python', ['-c', script], { timeout: 180000 }, (err) => {
-        if (err) reject(err); else resolve(processedPath);
-      });
-      return;
-    }
-    if (!bgWorkerReady || bgWorker._pending) {
-      bgQueue.push({ orig: originalPath, proc: processedPath, resolve, reject });
-    } else {
-      sendToBgWorker(originalPath, processedPath, resolve, reject);
-    }
-  });
-}
-
-startBgWorker();
 
 // ─── Routes: Wardrobe ───────────────────────────────────────
 
 app.get('/api/wardrobe', async (req, res) => {
   try {
-    const { data: items, error: iErr } = await supabase.from('items').select('*').order('date_added', { ascending: false });
-    const { data: outfits, error: oErr } = await supabase.from('outfits').select('*').order('date_created', { ascending: false });
-    if (iErr || oErr) throw new Error(iErr?.message || oErr?.message);
-
+    const items = await query('SELECT * FROM items ORDER BY date_added DESC');
+    const outfits = await query('SELECT * FROM outfits ORDER BY date_created DESC');
     res.json({
-      items: (items || []).map(toClientFormat),
-      outfits: (outfits || []).map((o) => ({ ...o, dateCreated: o.date_created })),
+      items: items.map(toClientFormat),
+      outfits: outfits.map(outfitToClient),
       presets: ['casual', 'work', 'going-out', 'athletic', 'formal', 'date-night', 'travel'],
-      meta: { lastUpdated: new Date().toISOString(), totalItems: items?.length || 0 },
+      meta: { lastUpdated: new Date().toISOString(), totalItems: items.length },
     });
   } catch (err) {
     console.error('Wardrobe fetch error:', err.message);
@@ -266,14 +199,17 @@ app.get('/api/wardrobe', async (req, res) => {
 
 app.get('/api/items', async (req, res) => {
   try {
-    let query = supabase.from('items').select('*').order('date_added', { ascending: false });
+    const where = [];
+    const params = [];
     const { category, search } = req.query;
-    if (category) query = query.eq('category', category);
-    if (search) query = query.or(`name.ilike.%${search}%,brand.ilike.%${search}%,category.ilike.%${search}%`);
-
-    const { data, error } = await query;
-    if (error) throw error;
-    res.json((data || []).map(toClientFormat));
+    if (category) { params.push(String(category)); where.push(`category = $${params.length}`); }
+    if (search) {
+      params.push(`%${String(search).replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+      const p = `$${params.length}`;
+      where.push(`(name ILIKE ${p} OR brand ILIKE ${p} OR category ILIKE ${p})`);
+    }
+    const rows = await query(`SELECT * FROM items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date_added DESC`, params);
+    res.json(rows.map(toClientFormat));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch items' });
   }
@@ -281,9 +217,10 @@ app.get('/api/items', async (req, res) => {
 
 app.get('/api/items/:id', async (req, res) => {
   try {
-    const { data, error } = await supabase.from('items').select('*').eq('id', req.params.id).single();
-    if (error || !data) return res.status(404).json({ error: 'Item not found' });
-    res.json(toClientFormat(data));
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const row = await getItem(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Item not found' });
+    res.json(toClientFormat(row));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch item' });
   }
@@ -292,23 +229,17 @@ app.get('/api/items/:id', async (req, res) => {
 app.post('/api/items', upload.single('photo'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No photo uploaded' });
-
-    const originalPath = path.resolve(req.file.destination, req.file.filename);
-    const finalPath = await convertToJpeg(originalPath);
-    const finalFilename = path.basename(finalPath);
+    const finalPath = await convertToJpeg(req.file.path);
+    const origKey = `originals/${path.basename(finalPath)}`;
+    await moveIntoKey(finalPath, origKey);
 
     let metadata = {};
     if (req.body?.metadata) {
       try { metadata = JSON.parse(req.body.metadata); } catch {}
     }
 
-    // Upload original to Supabase Storage
-    const origStoragePath = `originals/${finalFilename}`;
-    await uploadToStorage(finalPath, origStoragePath);
-
-    const id = uuidv4();
-    const row = {
-      id,
+    const row = await insert('items', {
+      id: randomUUID(),
       name: metadata.name || req.body?.name || 'Unanalyzed Item',
       category: metadata.category || req.body?.category || 'other',
       subcategory: metadata.subcategory || null,
@@ -321,94 +252,77 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
       material: metadata.material || null,
       location: req.body?.location || '',
       notes: req.body?.notes || '',
-      photo_original: origStoragePath,
+      photo_original: origKey,
       photo_processed: null,
       nfc_tag_id: req.body?.nfcTagId || null,
       tags: [],
-      processing_status: 'removing-bg',
-    };
+      processing_status: BG_URL ? 'removing-bg' : (aiEnabled() ? 'analyzing' : null),
+    }, ITEM_COLUMNS);
 
-    const { data, error } = await supabase.from('items').insert(row).select().single();
-    if (error) throw error;
+    console.log(`  + Added: ${row.name} (${row.category}) — ${origKey}`);
+    res.status(201).json(toClientFormat(row));
 
-    const clientItem = toClientFormat(data);
-    console.log(`  + Added: ${clientItem.name} (${clientItem.category}) — ${finalFilename}`);
-    res.status(201).json(clientItem);
-
-    // Background removal + AI analysis async
+    // Background removal + AI analysis, after the response.
     (async () => {
-      const procFile = finalFilename.replace(/\.[^.]+$/, '.png');
-      const processedLocalPath = path.resolve('photos/processed', procFile);
-
-      // Step 1: Background removal
-      try {
-        await removeBackground(finalPath, processedLocalPath);
-        // Upload processed to Supabase Storage
-        const procStoragePath = `processed/${procFile}`;
-        await uploadToStorage(processedLocalPath, procStoragePath);
-        await supabase.from('items').update({ photo_processed: procStoragePath }).eq('id', id);
-        console.log(`  BG removed: ${finalFilename} -> ${procFile}`);
-      } catch (err) {
-        console.error(`  BG removal failed for ${finalFilename}:`, err.message);
-      }
-
-      // Step 2: AI analysis
-      if (OPENROUTER_API_KEY) {
+      const id = row.id;
+      await addWebCopy(origKey);
+      if (BG_URL) {
         try {
-          await supabase.from('items').update({ processing_status: 'analyzing' }).eq('id', id);
-
-          // Re-read to get latest photo paths
-          const { data: freshItem } = await supabase.from('items').select('*').eq('id', id).single();
-          const photoLocalPath = existsSync(processedLocalPath) ? processedLocalPath : finalPath;
-          const analysis = await analyzeItemPhoto(photoLocalPath);
-
-          const analysisDb = toDbFormat(analysis);
-          analysisDb.processing_status = null;
-          if (analysis.brandDomain) analysisDb.brand_domain = analysis.brandDomain;
-          if (analysis.estimatedValue) analysisDb.estimated_value = Number(analysis.estimatedValue);
-          if (analysis.valueReason) analysisDb.value_reason = analysis.valueReason;
-          if (analysis.estimatedYear) analysisDb.estimated_year = analysis.estimatedYear;
-          if (analysis.notes) analysisDb.notes = analysis.notes;
-
-          await supabase.from('items').update(analysisDb).eq('id', id);
-          console.log(`  AI analyzed: ${analysis.name} (${analysis.category})`);
+          const procKey = await removeBackground(origKey);
+          await update('items', id, { photo_processed: procKey }, ITEM_COLUMNS);
+          await addWebCopy(procKey);
+          console.log(`  BG removed: ${origKey} -> ${procKey}`);
         } catch (err) {
-          console.error(`  AI analysis failed for ${finalFilename}:`, err.message);
-          await supabase.from('items').update({ processing_status: null }).eq('id', id);
+          console.error(`  BG removal failed for ${origKey}:`, err.message);
+        }
+      }
+      if (aiEnabled()) {
+        try {
+          await update('items', id, { processing_status: 'analyzing' }, ITEM_COLUMNS);
+          await analyzeAndSave(id);
+        } catch (err) {
+          console.error(`  AI analysis failed for ${origKey}:`, err.message);
+          await update('items', id, { processing_status: null }, ITEM_COLUMNS).catch(() => {});
         }
       } else {
-        await supabase.from('items').update({ processing_status: null }).eq('id', id);
+        await update('items', id, { processing_status: null }, ITEM_COLUMNS).catch(() => {});
       }
     })();
   } catch (err) {
     console.error('Error adding item:', err);
+    if (req.file?.path) fs.unlink(req.file.path).catch(() => {});
     res.status(500).json({ error: 'Failed to add item' });
   }
 });
 
 app.put('/api/items/:id', async (req, res) => {
   try {
-    const updates = toDbFormat(req.body);
-    const { data, error } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
-    if (error || !data) return res.status(404).json({ error: 'Item not found' });
-    res.json(toClientFormat(data));
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const row = await update('items', req.params.id, toDbFormat(req.body || {}), ITEM_COLUMNS);
+    if (!row) return res.status(404).json({ error: 'Item not found' });
+    res.json(toClientFormat(row));
   } catch (err) {
+    console.error('Update item error:', err.message);
     res.status(500).json({ error: 'Failed to update item' });
   }
 });
 
 app.delete('/api/items/:id', async (req, res) => {
   try {
-    // Get item to delete storage files
-    const { data: item } = await supabase.from('items').select('photo_original, photo_processed').eq('id', req.params.id).single();
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const item = await one('DELETE FROM items WHERE id = $1 RETURNING photo_original, photo_processed', [req.params.id]);
     if (item) {
-      if (item.photo_original) await supabase.storage.from('photos').remove([item.photo_original]);
-      if (item.photo_processed) await supabase.storage.from('photos').remove([item.photo_processed]);
+      // Outfits keep working: drop references to the deleted item.
+      await query(`UPDATE outfits SET slots = (SELECT COALESCE(jsonb_object_agg(k, CASE WHEN v = to_jsonb($1::text) THEN 'null'::jsonb ELSE v END), '{}'::jsonb) FROM jsonb_each(slots) AS e(k, v)) WHERE slots::text LIKE '%' || $1 || '%'`, [req.params.id]);
+      for (const key of [item.photo_original, item.photo_processed]) {
+        await removeKey(key).catch((e) => console.error('  photo delete failed:', e.message));
+        const web = webKeyFor(key);
+        if (web) webCopies.delete(web);
+      }
     }
-    const { error } = await supabase.from('items').delete().eq('id', req.params.id);
-    if (error) throw error;
     res.json({ message: 'Item deleted', id: req.params.id });
   } catch (err) {
+    console.error('Delete item error:', err.message);
     res.status(500).json({ error: 'Failed to delete item' });
   }
 });
@@ -417,9 +331,7 @@ app.delete('/api/items/:id', async (req, res) => {
 
 app.get('/api/outfits', async (req, res) => {
   try {
-    const { data, error } = await supabase.from('outfits').select('*').order('date_created', { ascending: false });
-    if (error) throw error;
-    res.json((data || []).map((o) => ({ ...o, dateCreated: o.date_created })));
+    res.json((await query('SELECT * FROM outfits ORDER BY date_created DESC')).map(outfitToClient));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch outfits' });
   }
@@ -427,15 +339,13 @@ app.get('/api/outfits', async (req, res) => {
 
 app.post('/api/outfits', async (req, res) => {
   try {
-    const row = {
+    const row = await insert('outfits', {
       name: req.body.name || 'Untitled Outfit',
       preset: req.body.preset || null,
       slots: req.body.slots || {},
-      favorite: req.body.favorite || false,
-    };
-    const { data, error } = await supabase.from('outfits').insert(row).select().single();
-    if (error) throw error;
-    res.status(201).json({ ...data, dateCreated: data.date_created });
+      favorite: !!req.body.favorite,
+    }, OUTFIT_COLUMNS);
+    res.status(201).json(outfitToClient(row));
   } catch (err) {
     res.status(500).json({ error: 'Failed to save outfit' });
   }
@@ -443,14 +353,12 @@ app.post('/api/outfits', async (req, res) => {
 
 app.put('/api/outfits/:id', async (req, res) => {
   try {
-    const updates = {};
-    if (req.body.name !== undefined) updates.name = req.body.name;
-    if (req.body.preset !== undefined) updates.preset = req.body.preset;
-    if (req.body.slots !== undefined) updates.slots = req.body.slots;
-    if (req.body.favorite !== undefined) updates.favorite = req.body.favorite;
-    const { data, error } = await supabase.from('outfits').update(updates).eq('id', req.params.id).select().single();
-    if (error || !data) return res.status(404).json({ error: 'Outfit not found' });
-    res.json({ ...data, dateCreated: data.date_created });
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Outfit not found' });
+    const changes = {};
+    for (const k of ['name', 'preset', 'slots', 'favorite']) if (req.body[k] !== undefined) changes[k] = req.body[k];
+    const row = await update('outfits', req.params.id, changes, OUTFIT_COLUMNS);
+    if (!row) return res.status(404).json({ error: 'Outfit not found' });
+    res.json(outfitToClient(row));
   } catch (err) {
     res.status(500).json({ error: 'Failed to update outfit' });
   }
@@ -458,38 +366,35 @@ app.put('/api/outfits/:id', async (req, res) => {
 
 app.delete('/api/outfits/:id', async (req, res) => {
   try {
-    const { error } = await supabase.from('outfits').delete().eq('id', req.params.id);
-    if (error) throw error;
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Outfit not found' });
+    await query('DELETE FROM outfits WHERE id = $1', [req.params.id]);
     res.json({ message: 'Outfit deleted', id: req.params.id });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete outfit' });
   }
 });
 
-// ─── Routes: Randomizer ─────────────────────────────────────
+// ─── Routes: Randomizer (read-only) ─────────────────────────
 
 app.post('/api/randomize', async (req, res) => {
   try {
-    const { preset, season, categories } = req.body;
-    const { data: allItems } = await supabase.from('items').select('id, category, subcategory, season, style');
-    let pool = allItems || [];
-    if (season) pool = pool.filter((i) => i.season?.includes(season));
-    if (preset) pool = pool.filter((i) => i.style?.includes(preset));
+    const { preset, season, categories } = req.body || {};
+    let pool_ = await query('SELECT id, category, subcategory, season, style FROM items');
+    if (season) pool_ = pool_.filter((i) => i.season?.includes(season));
+    if (preset) pool_ = pool_.filter((i) => i.style?.includes(preset));
 
-    const slots = categories || ['top', 'bottom', 'shoes'];
+    const slots = Array.isArray(categories) ? categories : ['top', 'bottom', 'shoes'];
     const outfit = {};
     for (const slot of slots) {
       let candidates;
       if (slot === 'accessory') {
-        candidates = pool.filter((i) => i.category === 'accessory' && (i.subcategory === 'hat' || i.subcategory === 'cap'));
+        candidates = pool_.filter((i) => i.category === 'accessory' && (i.subcategory === 'hat' || i.subcategory === 'cap'));
       } else if (slot === 'other') {
-        candidates = pool.filter((i) => i.category === 'accessory' && i.subcategory === 'watch');
+        candidates = pool_.filter((i) => i.category === 'accessory' && i.subcategory === 'watch');
       } else {
-        candidates = pool.filter((i) => i.category === slot);
+        candidates = pool_.filter((i) => i.category === slot);
       }
-      if (candidates.length > 0) {
-        outfit[slot] = candidates[Math.floor(Math.random() * candidates.length)].id;
-      }
+      if (candidates.length > 0) outfit[slot] = candidates[Math.floor(Math.random() * candidates.length)].id;
     }
     res.json({ slots: outfit });
   } catch (err) {
@@ -497,151 +402,29 @@ app.post('/api/randomize', async (req, res) => {
   }
 });
 
-// ─── Routes: Background Removal ────────────────────────────
+// ─── Routes: Background removal / AI ───────────────────────
 
 app.post('/api/remove-bg/:id', async (req, res) => {
   try {
-    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const item = await getItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Item not found' });
-    // Download original from storage, process locally, re-upload
-    const origFilename = path.basename(item.photo_original);
-    const localOrig = path.resolve('photos/originals', origFilename);
-    if (!existsSync(localOrig)) {
-      const { data: blob } = await supabase.storage.from('photos').download(item.photo_original);
-      await fs.writeFile(localOrig, Buffer.from(await blob.arrayBuffer()));
-    }
-    const procFile = origFilename.replace(/\.[^.]+$/, '.png');
-    const localProc = path.resolve('photos/processed', procFile);
-    await removeBackground(localOrig, localProc);
-    const procStoragePath = `processed/${procFile}`;
-    await uploadToStorage(localProc, procStoragePath);
-    await supabase.from('items').update({ photo_processed: procStoragePath }).eq('id', req.params.id);
-    const { data: updated } = await supabase.from('items').select('*').eq('id', req.params.id).single();
+    const procKey = await removeBackground(item.photo_original);
+    await addWebCopy(procKey);
+    const updated = await update('items', item.id, { photo_processed: procKey }, ITEM_COLUMNS);
     res.json(toClientFormat(updated));
   } catch (err) {
-    console.error('Background removal error:', err);
+    console.error('Background removal error:', err.message);
     res.status(500).json({ error: 'Background removal failed' });
   }
 });
 
-// ─── Routes: AI Analysis (OpenRouter) ──────────────────────
-
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-
-async function analyzeItemPhoto(photoPath) {
-  if (!OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY not set');
-
-  const absPath = path.resolve(photoPath);
-  const imageBuffer = await fs.readFile(absPath);
-  const base64Image = imageBuffer.toString('base64');
-  const ext = path.extname(absPath).toLowerCase();
-  const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
-
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'google/gemini-2.0-flash-001',
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } },
-          { type: 'text', text: `Analyze this clothing item photo. Return ONLY valid JSON with no markdown formatting, no code fences.
-
-NAMING RULES:
-- Always put the brand name first: "Nike Air Force 1", "Cartier Santos Galbee", "Volcom Stone Graphic Tee"
-- Try to identify the actual product/model name if possible (e.g. "Nike Blazer Mid 77" not "White High Top Sneakers")
-- Include any visible reference numbers, style codes, or model numbers in the notes field
-- If brand is unknown, just describe the item: "Black Leather Belt"
-
-BRAND RULES:
-- Look carefully at logos, tags, labels, buttons, zippers, and stitching patterns
-- "Rolling Stones" is not a clothing brand — it's band merch, brand should be the actual manufacturer if visible
-- For collaboration items use "Brand x Brand" format: "Nike x Undercover"
-
-PRICING RULES:
-- If the item is currently sold new at retail, use the NEW RETAIL price
-- Only use resale pricing for items that are discontinued, vintage, or limited edition
-- For watches and luxury goods, include any visible reference/model numbers for accurate pricing
-
-Use this exact structure:
-{
-  "name": "Brand + product name e.g. Nike Air Force 1 Low White",
-  "category": "one of: top, bottom, dress, outerwear, shoes, accessory, underwear, swimwear, activewear, other",
-  "subcategory": "specific type e.g. t-shirt, jeans, sneakers, hat, watch, hoodie, jacket, shorts, polo, button-down, bomber, parka, boots, sandals, cap, beanie",
-  "colors": { "primary": "#hex", "secondary": "#hex or null", "name": "color name e.g. black, navy, olive" },
-  "brand": "brand name if visible, otherwise null",
-  "brandDomain": "brand website domain e.g. nike.com, adidas.com — null if brand unknown",
-  "season": ["array of: spring, summer, fall, winter"],
-  "style": ["array of: casual, work, going-out, athletic, formal, date-night, travel"],
-  "material": "best guess e.g. cotton, denim, leather, polyester, wool, nylon",
-  "estimatedValue": "number in USD — use current NEW retail price if still sold, otherwise resale value",
-  "valueReason": "1-2 sentences: state if price is retail or resale, cite source",
-  "estimatedYear": "estimated year or decade e.g. '2019', '1990s', 'early 2000s'. null if truly impossible to estimate.",
-  "notes": "any visible reference numbers, style codes, model numbers, or distinguishing details"
-}` },
-        ],
-      }],
-      max_tokens: 800,
-    }),
-  });
-
-  if (!response.ok) throw new Error(`OpenRouter API error: ${response.status}`);
-  const data = await response.json();
-  const content = data.choices?.[0]?.message?.content || '';
-  const jsonStr = content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim();
-  const result = JSON.parse(jsonStr);
-
-  if (result.brand && !result.brandDomain) {
-    const KNOWN_DOMAINS = {
-      'nike': 'nike.com', 'adidas': 'adidas.com', 'vans': 'vans.com',
-      'casio': 'casio.com', 'diesel': 'diesel.com', 'wrangler': 'wrangler.com',
-      'the north face': 'thenorthface.com', 'stone island': 'stoneisland.com',
-      'stampd': 'stampd.com', 'golf wang': 'golfwang.com', "levi's": 'levi.com',
-      'carhartt': 'carhartt.com', 'carhartt wip': 'carhartt-wip.com',
-      'champion': 'champion.com', 'patagonia': 'patagonia.com',
-      'gucci': 'gucci.com', 'prada': 'prada.com', 'balenciaga': 'balenciaga.com',
-      'supreme': 'supremenewyork.com', 'stussy': 'stussy.com', 'kith': 'kith.com',
-      'fear of god': 'fearofgod.com', 'yeezy': 'yeezy.com',
-      'rolex': 'rolex.com', 'cartier': 'cartier.com', 'seiko': 'seikowatches.com',
-    };
-    const key = result.brand.toLowerCase().trim();
-    result.brandDomain = KNOWN_DOMAINS[key] || `${key.replace(/[^a-z0-9]/g, '')}.com`;
-  }
-  return result;
-}
-
 app.post('/api/analyze/:id', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
-
-    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
-    if (!item) return res.status(404).json({ error: 'Item not found' });
-
-    // Download photo locally for analysis
-    const storagePath = item.photo_processed || item.photo_original;
-    const localFilename = path.basename(storagePath);
-    const localPath = path.resolve('photos', storagePath.includes('processed') ? 'processed' : 'originals', localFilename);
-    if (!existsSync(localPath)) {
-      const { data: blob } = await supabase.storage.from('photos').download(storagePath);
-      await fs.writeFile(localPath, Buffer.from(await blob.arrayBuffer()));
-    }
-
-    const analysis = await analyzeItemPhoto(localPath);
-    const updates = toDbFormat(analysis);
-    if (analysis.brandDomain) updates.brand_domain = analysis.brandDomain;
-    if (analysis.estimatedValue) updates.estimated_value = Number(analysis.estimatedValue);
-    if (analysis.valueReason) updates.value_reason = analysis.valueReason;
-    if (analysis.estimatedYear) updates.estimated_year = analysis.estimatedYear;
-    if (analysis.notes) updates.notes = analysis.notes;
-
-    const { data: updated } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
-    console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
-    res.json(toClientFormat(updated));
+    if (!aiEnabled()) return res.status(500).json({ error: 'No AI API key configured' });
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    if (!(await getItem(req.params.id))) return res.status(404).json({ error: 'Item not found' });
+    res.json(toClientFormat(await analyzeAndSave(req.params.id)));
   } catch (err) {
     console.error('Analysis error:', err.message);
     res.status(500).json({ error: `Analysis failed: ${err.message}` });
@@ -650,78 +433,16 @@ app.post('/api/analyze/:id', async (req, res) => {
 
 app.post('/api/estimate-value/:id', async (req, res) => {
   try {
-    const useGemini = !!GEMINI_API_KEY;
-    if (!useGemini && !OPENROUTER_API_KEY) return res.status(500).json({ error: 'No AI API key configured' });
-
-    const { data: item } = await supabase.from('items').select('*').eq('id', req.params.id).single();
+    if (!aiEnabled()) return res.status(500).json({ error: 'No AI API key configured' });
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const item = await getItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Item not found' });
-
-    const prompt = `Find the accurate current value of this item. Search the web for real prices.
-
-Item: ${item.name}
-Brand: ${item.brand || 'unknown'}
-Category: ${item.category} / ${item.subcategory || ''}
-Material: ${item.material || 'unknown'}
-Color: ${item.color_name || 'unknown'}
-${item.notes ? `Reference/Model info: ${item.notes}` : ''}
-
-PRICING RULES:
-- FIRST check if this item is currently sold new at retail AND still in stock. If yes, use the NEW RETAIL price.
-- If the item is discontinued or no longer in stock anywhere: use REALISTIC resale value, not the highest listing. Look at actual SOLD prices and average listings, not outliers.
-- For watches and luxury goods: search using any reference numbers or model numbers provided. These are critical for accurate pricing.
-- For collaboration/limited items: check StockX, Grailed, GOAT for current market price.
-- Aim for a realistic "what would this actually sell for today" price, not the highest possible asking price. Factor in that items lose value over time unless they are rare/limited/hype.
-
-Search the brand's official site, Google Shopping, StockX, Grailed, eBay sold listings, TheRealReal, GOAT, Depop.
-
-Return ONLY valid JSON, no code fences: { "estimatedValue": "number, no $", "valueReason": "1-2 sentences: state if retail or resale price, cite the source/platform and specific prices found", "estimatedYear": "year or decade, null if unknown" }`;
-
-    let content;
-
-    if (useGemini) {
-      // Gemini API direct — with Google Search grounding for real pricing data
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          tools: [{ google_search: {} }],
-          generationConfig: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
-        }),
-      });
-      if (!response.ok) {
-        const errBody = await response.text();
-        throw new Error(`Gemini API error ${response.status}: ${errBody}`);
-      }
-      const data = await response.json();
-      content = data.candidates?.[0]?.content?.parts
-        ?.filter(p => p.text)
-        ?.map(p => p.text)
-        ?.join('') || '';
-      console.log('  Value estimation via Gemini (with search grounding)');
-    } else {
-      // Fallback to OpenRouter
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'google/gemini-2.0-flash-001',
-          messages: [{ role: 'user', content: prompt }],
-          max_tokens: 300,
-        }),
-      });
-      if (!response.ok) throw new Error('OpenRouter API error');
-      const data = await response.json();
-      content = data.choices?.[0]?.message?.content || '';
-      console.log('  Value estimation via OpenRouter (no search grounding)');
-    }
-
-    const result = JSON.parse(content.replace(/```json?\s*/g, '').replace(/```\s*/g, '').trim());
-
-    const updates = { estimated_value: Number(result.estimatedValue), value_reason: result.valueReason };
-    if (result.estimatedYear) updates.estimated_year = result.estimatedYear;
-    const { data: updated } = await supabase.from('items').update(updates).eq('id', req.params.id).select().single();
-
+    const result = await estimateValue(item);
+    const value = Number(result.estimatedValue);
+    const changes = { value_reason: result.valueReason };
+    if (Number.isFinite(value)) changes.estimated_value = value;
+    if (result.estimatedYear) changes.estimated_year = String(result.estimatedYear);
+    const updated = await update('items', item.id, changes, ITEM_COLUMNS);
     console.log(`  Value updated: ${updated.name} = $${updated.estimated_value}`);
     res.json(toClientFormat(updated));
   } catch (err) {
@@ -732,37 +453,50 @@ Return ONLY valid JSON, no code fences: { "estimatedValue": "number, no $", "val
 
 app.post('/api/analyze-all', async (req, res) => {
   try {
-    if (!OPENROUTER_API_KEY) return res.status(500).json({ error: 'OPENROUTER_API_KEY not configured' });
-    const { data: items } = await supabase.from('items').select('id').eq('name', 'Unanalyzed Item');
-    res.json({ message: `Analyzing ${items?.length || 0} items in background` });
-    // Run in background — response already sent
-    for (const item of (items || [])) {
-      try {
-        await fetch(`http://localhost:${PORT}/api/analyze/${item.id}`, { method: 'POST' });
-      } catch {}
+    if (!aiEnabled()) return res.status(500).json({ error: 'No AI API key configured' });
+    const items = await query(`SELECT id FROM items WHERE name = 'Unanalyzed Item'`);
+    res.json({ message: `Analyzing ${items.length} items in background` });
+    for (const item of items) {
+      try { await analyzeAndSave(item.id); } catch (err) { console.error('  analyze-all:', err.message); }
     }
   } catch (err) {
     res.status(500).json({ error: 'Batch analysis failed' });
   }
 });
 
-// ─── Serve Frontend (production) ────────────────────────────
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// ─── Serve frontend (production) ────────────────────────────
 
 const DIST_DIR = path.resolve('dist');
 if (existsSync(DIST_DIR)) {
-  app.use(express.static(DIST_DIR));
+  app.use(express.static(DIST_DIR, { index: false }));
   app.get('*', (req, res) => {
-    if (!req.path.startsWith('/api') && !req.path.startsWith('/photos')) {
-      res.sendFile(path.join(DIST_DIR, 'index.html'));
-    }
+    if (req.path.startsWith('/photos/')) return res.status(404).end();
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
   });
 }
 
 // ─── Start ──────────────────────────────────────────────────
 
 app.listen(PORT, () => {
-  console.log(`\n  D.R.I.P. server running at http://localhost:${PORT}`);
-  console.log(`  Supabase: ${process.env.SUPABASE_URL ? 'CONNECTED' : 'NOT CONFIGURED'}`);
-  console.log(`  OpenRouter AI: ${OPENROUTER_API_KEY ? 'ENABLED' : 'DISABLED'}`);
-  console.log(`  Gemini (search grounding): ${GEMINI_API_KEY ? 'ENABLED' : 'DISABLED'}\n`);
+  console.log(`\n  D.R.I.P. server running on port ${PORT}`);
+  console.log(`  Photos: ${PHOTO_ROOT}`);
+  console.log(`  Background removal: ${BG_URL ? BG_URL : 'DISABLED'}`);
+  console.log(`  AI: ${aiStatus()}\n`);
+  backfillWebCopies().catch((err) => console.error('  Web copy backfill failed:', err.message));
 });
+
+// Make any missing grid-size WebP copies (e.g. after importing photos).
+async function backfillWebCopies() {
+  const rows = await query('SELECT photo_original, photo_processed FROM items');
+  let made = 0;
+  for (const r of rows) {
+    const key = r.photo_processed || r.photo_original;
+    const web = webKeyFor(key);
+    if (!web || webCopies.has(web) || !existsSync(keyPath(key))) continue;
+    await addWebCopy(key);
+    made++;
+  }
+  if (made) console.log(`  Made ${made} web copies`);
+}

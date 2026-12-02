@@ -1,31 +1,31 @@
 # DRIP — Digital Registry of Items & Pairings
 
 ## Project Overview
-A cloud-connected wardrobe management web app. Users photograph clothing, get automatic AI background removal and metadata analysis, track closet value with real-time web pricing, build outfits visually, and browse their wardrobe with brand logos and pricing.
+A self-hosted wardrobe management web app. Users photograph clothing, get automatic AI background removal and metadata analysis, track closet value with real-time web pricing, build outfits visually, and browse their wardrobe with brand logos and pricing.
 
 ## Tech Stack
 - **Frontend**: React 18 + Vite 6, react-router-dom, vanilla CSS
 - **Backend**: Express.js (REST API, photo processing, AI orchestration)
-- **Database**: Supabase Postgres (tables: items, outfits)
-- **Photo Storage**: Supabase Storage (public bucket: photos/originals/, photos/processed/)
-- **AI Photo Analysis**: OpenRouter API (google/gemini-2.0-flash-001) for vision — extracts name, brand, category, colors, material, etc.
-- **AI Value Estimation**: Google Gemini API direct (gemini-2.5-flash) with Google Search grounding — searches the real web for current retail/resale prices
-- **Background Removal**: Python rembg with BiRefNet model via persistent worker process
-- **Auth**: Simple password auth (ADMIN_PASSWORD env var). Supabase Auth ready but not enabled.
-- **Hosting**: Railway (auto-deploy from GitHub)
+- **Database**: Postgres 16 in its own container (tables: items, outfits). Moved off Supabase in Dec 2026.
+- **Photo Storage**: Synology NAS share `DRIP`, mounted on the server at /mnt/nas-drip (originals/, processed/, web/ WebP grid copies)
+- **AI Photo Analysis**: Gemini API direct (GEMINI_MODEL, default gemini-2.5-flash) with vision — extracts name, brand, category, colors, material, etc.
+- **AI Value Estimation**: Gemini API direct with Google Search grounding — searches the real web for current retail/resale prices
+- **Background Removal**: rembg in its own container (`bg`), IS-Net (isnet-general-use) by default. BiRefNet needs 6.5 GB+ RAM per image on CPU.
+- **Auth**: single owner password, stored as a scrypt hash (ADMIN_PASSWORD_HASH); signed HttpOnly session cookie; every write needs a session
+- **Hosting**: Docker Compose on the home server, reachable on the tailnet only (tailscale serve). See deploy/README.md.
 - **Styling**: Yeezy-inspired brutalist — light bg (#f2f1ec), JetBrains Mono, no emojis, no rounded corners
 
 ## How AI Fits In
 The app uses two AI systems at runtime:
 
-1. **Photo analysis (OpenRouter)** — After photo upload + bg removal, sends image to Gemini Flash via OpenRouter for structured metadata: brand-first name, category, brand, colors, material, season, style, initial value estimate, notes (reference/model numbers)
+1. **Photo analysis (Gemini vision)** — After photo upload + bg removal, sends image to Gemini Flash for structured metadata: brand-first name, category, brand, colors, material, season, style, initial value estimate, notes (reference/model numbers)
 2. **Value estimation (Gemini direct + Search Grounding)** — When user edits and saves an item, calls Gemini 2.5 Flash directly with `google_search` tool enabled. Gemini searches the actual web (brand sites, StockX, Grailed, eBay, GOAT, etc.) for real current prices. Uses retail price if in stock, realistic resale if discontinued.
 
 Pricing logic:
 - Items still sold at retail → new retail price
 - Discontinued/vintage → realistic resale (average sold, not highest asking)
 - Reference numbers (watches, luxury) → used for precise identification
-- Falls back to OpenRouter if no GEMINI_API_KEY
+- Falls back to OpenRouter (OPENROUTER_API_KEY, OPENROUTER_MODEL) only if no GEMINI_API_KEY is set
 
 Claude Code is still used for:
 - Batch operations (re-analyze all, bulk value updates)
@@ -35,52 +35,36 @@ Claude Code is still used for:
 ## Directory Structure
 ```
 drip/
-├── CLAUDE.md              ← you are here
-├── .env                   ← SUPABASE_URL, SUPABASE_ANON_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, ADMIN_PASSWORD (gitignored)
-├── package.json
-├── vite.config.js
-├── railway.json           ← Railway deployment config
-├── .gitignore
+├── CLAUDE.md
+├── compose.yaml           ← db (Postgres 16), bg (rembg), app (Express + built frontend)
+├── Dockerfile             ← app image
+├── Dockerfile.bg          ← background-removal image (model baked in)
+├── deploy/                ← systemd units, backup/password/cutover scripts, deploy README
 ├── server/
-│   ├── index.js           ← Express server (Supabase CRUD, photo upload, AI analysis, bg removal, Gemini value estimation)
-│   └── bg-worker.py       ← Persistent Python BiRefNet worker (stdin/stdout JSON protocol)
+│   ├── index.js           ← Express routes (items, outfits, uploads, AI, bg removal)
+│   ├── db.js              ← pg pool + schema (CREATE TABLE IF NOT EXISTS)
+│   ├── storage.js         ← photo files on the NAS mount, WebP grid copies, mount marker check
+│   ├── auth.js            ← scrypt password check, signed session cookie, write lock
+│   ├── ai.js              ← Gemini vision analysis + value estimates
+│   ├── bg-service.py      ← HTTP rembg service used by the bg container
+│   └── bg-worker.py       ← old stdin/stdout worker (local dev only)
 ├── scripts/
-│   ├── migrate-to-supabase.js  ← Data migration script
-│   └── generate-report.py      ← PDF report generator (styled to match site design)
-├── src/
-│   ├── main.jsx
-│   ├── App.jsx            ← Root component, router, D.R.I.P. branding
-│   ├── utils/
-│   │   └── photoUrl.js    ← Handles both Supabase URLs and local paths
-│   ├── components/
-│   │   ├── Wardrobe.jsx       ← Grid view, category grouping, price sort, SHOW LOGOS/PRICES toggles
-│   │   ├── ItemCard.jsx       ← Card with photo, name, brand logo, price tag, processing spinner
-│   │   ├── ItemDetail.jsx     ← Edit modal with value display, reasoning, estimated year, brand select
-│   │   ├── BrandSelect.jsx    ← Searchable brand dropdown (40+ brands + free text)
-│   │   ├── OutfitBuilder.jsx  ← 6-slot flat-lay builder with item picker
-│   │   ├── SavedOutfits.jsx   ← Gallery of saved outfits
-│   │   ├── Randomizer.jsx     ← Random outfit generator
-│   │   ├── PhotoUpload.jsx    ← Upload with polling for analysis completion + edit cards
-│   │   └── LoginModal.jsx     ← Password auth modal
-│   ├── hooks/
-│   │   └── useWardrobe.js     ← All API calls, auth, state management (includes getItem for polling)
-│   └── styles/
-│       └── global.css         ← Full design system
-├── data/
-│   └── wardrobe.json          ← Legacy local DB (no longer primary, Supabase is source of truth)
-└── photos/                    ← Local cache for bg removal processing (gitignored)
-    ├── originals/
-    └── processed/
+│   ├── hash-password.js   ← make an ADMIN_PASSWORD_HASH
+│   ├── seed-from-export.js← load items/outfits JSON (Supabase export format) into Postgres
+│   └── migrate-to-supabase.js ← legacy, from the Supabase era
+├── src/                   ← React frontend (useWardrobe.js holds all API calls)
+├── data/wardrobe.json     ← legacy local snapshot from 2026-03-23
+└── recovery/              ← local-only Supabase export (excluded via .git/info/exclude)
 ```
 
-## Supabase Setup
-- **Project**: DRIP under (org) org
-- **URL**: https://your-project-ref.supabase.co
-- **Tables**: items (28 columns), outfits (JSONB slots)
-- **Storage**: photos bucket (public read)
-- **RLS**: Disabled for now (single user). Tables have user_id column ready for multi-user.
+## Self-hosted setup
+- **Server**: home server, checkout at /opt/drip, started by `drip.service` (needs /mnt/nas-drip mounted)
+- **URL**: https://drip.example.ts.net:8440 (tailnet only)
+- **Secrets**: /etc/drip/drip.env and /etc/drip/db.env on the server (root, 0600). Never commit them.
+- **Backups**: `drip-backup.timer` dumps Postgres nightly to the NAS (DRIP/db-backups, newest 14 kept); the share has daily snapshots.
+- **Supabase**: the old project (org (org)) was exported on 2026-12-01 and kept as a fallback. The app no longer uses it.
 
-## Database Schema (Supabase)
+## Database Schema (Postgres, created by server/db.js)
 
 ### Items Table
 Key columns: id (UUID), name, category, subcategory, color_primary, color_secondary, color_name, brand, brand_domain, season (TEXT[]), style (TEXT[]), material, photo_original, photo_processed, estimated_value (NUMERIC), value_reason, estimated_year, notes, processing_status, date_added
@@ -90,23 +74,26 @@ id (UUID), name, preset, slots (JSONB), favorite, date_created
 
 ## Server API Endpoints
 ```
-GET    /api/wardrobe              → full wardrobe from Supabase
+GET    /api/wardrobe              → full wardrobe
 GET    /api/items                 → items (supports ?category=&search=)
 GET    /api/items/:id             → single item
 POST   /api/items                 → upload photo (auto bg-removal + AI analysis)
 PUT    /api/items/:id             → update metadata
-DELETE /api/items/:id             → delete item + storage files
+DELETE /api/items/:id             → delete item + photo files (clears it from outfit slots)
 GET    /api/outfits               → all outfits
 POST   /api/outfits               → save outfit
 PUT    /api/outfits/:id           → update outfit
 DELETE /api/outfits/:id           → delete outfit
-POST   /api/analyze/:id           → AI photo analysis via OpenRouter
+POST   /api/analyze/:id           → AI photo analysis (Gemini vision)
 POST   /api/analyze-all           → batch analyze unanalyzed items
-POST   /api/estimate-value/:id    → value re-estimation via Gemini Search Grounding (falls back to OpenRouter)
+POST   /api/estimate-value/:id    → value re-estimation via Gemini Search Grounding
 POST   /api/remove-bg/:id         → background removal
-POST   /api/randomize             → random outfit
-POST   /api/login                 → simple password auth
+POST   /api/randomize             → random outfit (no login needed)
+POST   /api/login | /api/logout   → session cookie
+GET    /api/session               → { loggedIn }
+GET    /api/health                → db + NAS marker check
 ```
+Reads are open; every other POST/PUT/DELETE needs a session.
 
 ## Valid Categories
 `top`, `bottom`, `dress`, `outerwear`, `shoes`, `accessory`, `underwear`, `swimwear`, `activewear`, `other`
@@ -116,19 +103,22 @@ POST   /api/login                 → simple password auth
 
 ## Environment Variables
 ```
-SUPABASE_URL=https://your-project-ref.supabase.co
-SUPABASE_ANON_KEY=eyJhbG...
-OPENROUTER_API_KEY=sk-or-v1-...
-GEMINI_API_KEY=AIzaSy...
-ADMIN_PASSWORD=<retired-password>
-PORT=3001
+DATABASE_URL=postgres://drip:...@db:5432/drip
+SESSION_SECRET=...             # 32+ random chars
+ADMIN_PASSWORD_HASH=scrypt:... # printf '%s' 'password' | node scripts/hash-password.js
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-2.5-flash  # optional; GEMINI_VALUE_MODEL for value estimates
+PHOTO_ROOT=/photos             # set by compose; must contain .drip-nas-share
+BG_URL=http://bg:8000/remove   # set by compose
+PORT=8440
 ```
+Real values live only in /etc/drip on the server.
 
 ## Commands
 ```bash
 npm install            # install all deps
 npm run dev            # Vite dev server (frontend)
-npm run server         # Express server (backend)
+npm run server         # Express server (needs DATABASE_URL, SESSION_SECRET, ADMIN_PASSWORD_HASH, and PHOTO_ROOT with a .drip-nas-share file)
 npm run dev:all        # both concurrently
 ```
 
@@ -142,12 +132,10 @@ npm run dev:all        # both concurrently
 - Default wardrobe sort: accessories > tops > bottoms > outerwear > shoes
 
 ## Key Architecture Notes
-- Photos go through: local upload -> HEIC conversion -> Supabase Storage upload -> local bg removal -> processed upload to Storage -> AI analysis -> DB update
+- Photos go through: upload -> HEIC conversion -> originals/ on the NAS -> bg container cutout -> processed/ -> WebP grid copy in web/ -> Gemini analysis -> DB update
 - Upload triggers ONE analysis on the server side. Frontend polls via getItem() until processingStatus clears. No double analysis.
 - AI analysis prompt uses brand-first naming (e.g. "Nike Air Force 1" not "White Sneakers"), tries to find actual product names, saves reference/model numbers to notes field
-- Value estimation uses Gemini 2.5 Flash direct API with `tools: [{ google_search: {} }]` for real web pricing. Thinking disabled via `thinkingConfig: { thinkingBudget: 0 }`.
-- BiRefNet worker loads 1GB model once, processes via stdin/stdout JSON. Falls back to one-shot if unavailable.
+- Value estimation uses Gemini direct with `tools: [{ google_search: {} }]` for real web pricing. Thinking disabled via `thinkingConfig: { thinkingBudget: 0 }`.
 - Server transforms between snake_case (Postgres) and camelCase (frontend) via toClientFormat/toDbFormat helpers
-- Railway deployment has no Python, so bg removal only works locally. GEMINI_API_KEY must be set on Railway for value estimation.
-- The photoUrl() utility handles both full Supabase URLs and legacy local paths
-- Local photos/ directory is gitignored (photos stored in Supabase Storage)
+- Photo keys are the same as in Supabase (`originals/<uuid>.jpg`, `processed/<uuid>.png`); the API returns them as `photos/<key>` and photoUrl() prepends "/"
+- The app refuses to start if PHOTO_ROOT/.drip-nas-share is missing, so it never writes to an empty mountpoint

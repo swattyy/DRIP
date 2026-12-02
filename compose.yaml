@@ -1,0 +1,54 @@
+# DRIP self-hosted stack. Run from the repo checkout on the server via the drip systemd unit
+# (deploy/drip.service), which waits for the NAS mount. Secrets live in /etc/drip (root only), never in git.
+name: drip
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: on-failure
+    env_file: /etc/drip/db.env          # POSTGRES_PASSWORD
+    environment:
+      POSTGRES_DB: drip
+      POSTGRES_USER: drip
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drip -d drip"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  bg:
+    build: { context: ., dockerfile: Dockerfile.bg }
+    image: drip-bg:local
+    restart: on-failure
+    mem_limit: 2560m
+    cpus: 2
+    environment:
+      OMP_NUM_THREADS: "2"
+    networks: [internal]
+
+  app:
+    build: .
+    image: drip-app:local
+    restart: on-failure
+    env_file: /etc/drip/drip.env        # DATABASE_URL, SESSION_SECRET, ADMIN_PASSWORD_HASH, GEMINI_API_KEY
+    environment:
+      PHOTO_ROOT: /photos
+      BG_URL: http://bg:8000/remove
+    volumes:
+      - /mnt/nas-drip:/photos           # Synology DRIP share (SMB 3.1.1, encrypted)
+    ports:
+      - "127.0.0.1:8440:8440"           # published to the tailnet by `tailscale serve`
+    mem_limit: 1g
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal, egress]
+
+networks:
+  internal: { internal: true }          # db and bg have no internet access
+  egress: {}
+
+volumes:
+  dbdata:

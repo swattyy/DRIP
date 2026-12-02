@@ -1,0 +1,10 @@
+node_modules
+dist
+recovery
+photos
+data
+.git
+.env
+.env.*
+*.log
+wardrobe-backup.html

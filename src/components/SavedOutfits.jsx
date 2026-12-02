@@ -15,7 +15,7 @@ function MiniFlat({ slots, getItemById }) {
 
   const img = (item, h, w, style = {}) => {
     if (!item) return null;
-    const src = item.photo?.processed || item.photo?.original;
+    const src = item.photo?.thumb || item.photo?.processed || item.photo?.original;
     if (!src) return null;
     return (
       <img src={photoUrl(src)} alt={item.name}
@@ -61,7 +61,7 @@ function MiniFlat({ slots, getItemById }) {
 
 function ItemPill({ item }) {
   if (!item) return null;
-  const src = item.photo?.processed || item.photo?.original;
+  const src = item.photo?.thumb || item.photo?.processed || item.photo?.original;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0' }}>
       {src && (

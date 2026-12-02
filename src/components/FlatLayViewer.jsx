@@ -10,7 +10,7 @@ const SLOT_CONFIG = {
 };
 
 function Slot({ slotKey, item, isActive, onClick, height, width, style = {} }) {
-  const photoSrc = item?.photo?.processed || item?.photo?.original;
+  const photoSrc = item?.photo?.thumb || item?.photo?.processed || item?.photo?.original;
   return (
     <div className={`flatlay-slot ${isActive ? 'active' : ''}`}
       onClick={() => onClick?.(slotKey)}

@@ -1,0 +1,16 @@
+# Background removal service: rembg on CPU. The model is baked into the image.
+# isnet-general-use peaks around 1.5 GB per image. BiRefNet models (birefnet-general, -lite, bria-rmbg)
+# need 6.5 GB+ per image on CPU, more than the server VM can spare; pass --build-arg REMBG_MODEL=... on a bigger host.
+FROM python:3.12-slim
+ARG REMBG_MODEL=isnet-general-use
+ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 U2NET_HOME=/models REMBG_MODEL=${REMBG_MODEL}
+RUN pip install "rembg[cpu]==2.0.88" && useradd -r -u 10001 bg && mkdir /models
+RUN python -c "from rembg import new_session; import os; new_session(os.environ['REMBG_MODEL'])" && chmod -R a+rX /models
+# numba (used by rembg's pymatting) needs a writable cache dir when running as a non-root user.
+ENV NUMBA_CACHE_DIR=/tmp/numba-cache
+COPY server/bg-service.py /srv/bg-service.py
+USER bg
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).status==200 else 1)"
+CMD ["python", "/srv/bg-service.py"]

@@ -2,16 +2,27 @@ import { useState, useEffect, useCallback } from 'react';
 
 const API = '/api';
 
-function getToken() {
-  return localStorage.getItem('drip_token');
+// The session itself is an HttpOnly cookie set by the server. This flag only drives the UI.
+const SESSION_FLAG = 'drip_logged_in';
+localStorage.removeItem('drip_token'); // old base64-password token, no longer used
+
+function hasSessionFlag() {
+  return localStorage.getItem(SESSION_FLAG) === '1';
 }
 
 function authHeaders(extra = {}) {
-  const token = getToken();
-  const headers = { ...extra };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  return headers;
+  return { ...extra };
 }
+
+function authFailed() {
+  localStorage.removeItem(SESSION_FLAG);
+  return new Error('AUTH_REQUIRED');
+}
+
+// Re-sync the flag with the server once per page load (cookie may have expired).
+fetch('/api/session').then((r) => r.json()).then(({ loggedIn }) => {
+  if (loggedIn) localStorage.setItem(SESSION_FLAG, '1'); else localStorage.removeItem(SESSION_FLAG);
+}).catch(() => {});
 
 export function useWardrobe() {
   const [items, setItems] = useState([]);
@@ -45,7 +56,7 @@ export function useWardrobe() {
       method: 'POST', body: formData,
       headers: authHeaders(),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) throw new Error('Failed to add item');
     const item = await res.json();
     setItems((prev) => [...prev, item]);
@@ -58,7 +69,7 @@ export function useWardrobe() {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(updates),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) throw new Error('Failed to update item');
     const updated = await res.json();
     setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
@@ -69,7 +80,7 @@ export function useWardrobe() {
     const res = await fetch(`${API}/items/${id}`, {
       method: 'DELETE', headers: authHeaders(),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) throw new Error('Failed to delete item');
     setItems((prev) => prev.filter((i) => i.id !== id));
   };
@@ -80,7 +91,7 @@ export function useWardrobe() {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(outfit),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) throw new Error('Failed to save outfit');
     const saved = await res.json();
     setOutfits((prev) => [...prev, saved]);
@@ -91,7 +102,7 @@ export function useWardrobe() {
     const res = await fetch(`${API}/outfits/${id}`, {
       method: 'DELETE', headers: authHeaders(),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) throw new Error('Failed to delete outfit');
     setOutfits((prev) => prev.filter((o) => o.id !== id));
   };
@@ -107,7 +118,7 @@ export function useWardrobe() {
       method: 'POST',
       headers: authHeaders(),
     });
-    if (res.status === 401) throw new Error('AUTH_REQUIRED');
+    if (res.status === 401) throw authFailed();
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || 'Analysis failed');
@@ -144,17 +155,19 @@ export function useWardrobe() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),
     });
+    if (res.status === 429) throw new Error('Too many attempts, try again later');
     if (!res.ok) throw new Error('Wrong password');
-    const { token } = await res.json();
-    localStorage.setItem('drip_token', token);
+    localStorage.setItem(SESSION_FLAG, '1');
     return true;
   };
 
-  const logout = () => {
-    localStorage.removeItem('drip_token');
+  const logout = async () => {
+    await fetch(`${API}/logout`, { method: 'POST' }).catch(() => {});
+    localStorage.removeItem(SESSION_FLAG);
+    window.location.reload();
   };
 
-  const isLoggedIn = !!getToken();
+  const isLoggedIn = hasSessionFlag();
 
   const categories = [...new Set(items.map((i) => i.category))].sort();
   const colors = [...new Set(items.map((i) => i.colors?.name).filter(Boolean))].sort();
