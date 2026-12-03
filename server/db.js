@@ -8,7 +8,7 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ma
 export const ITEM_COLUMNS = [
   'id', 'user_id', 'name', 'category', 'subcategory', 'color_primary', 'color_secondary', 'color_name',
   'brand', 'brand_domain', 'season', 'style', 'material', 'location', 'notes', 'photo_original',
-  'photo_processed', 'nfc_tag_id', 'tags', 'estimated_value', 'value_reason', 'estimated_year',
+  'photo_processed', 'photo_tag', 'nfc_tag_id', 'tags', 'estimated_value', 'value_reason', 'estimated_year',
   'wear_count', 'last_worn', 'processing_status', 'date_added', 'created_at',
 ];
 export const OUTFIT_COLUMNS = ['id', 'user_id', 'name', 'preset', 'slots', 'favorite', 'date_created'];
@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS items_category_idx ON items (category);
 CREATE INDEX IF NOT EXISTS items_date_added_idx ON items (date_added DESC);
+-- Close-up of the tag/label taken during guided capture; only used to help the AI identify the item.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS photo_tag text;
 CREATE TABLE IF NOT EXISTS outfits (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id      uuid,

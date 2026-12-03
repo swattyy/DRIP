@@ -67,6 +67,7 @@ function toClientFormat(row, reveal = true) {
     estimatedValue: reveal ? row.estimated_value : maskValue(row.estimated_value),
     valueReason: reveal ? row.value_reason : null,
     valueMasked: !reveal,
+    hasTagPhoto: !!row.photo_tag,
     estimatedYear: row.estimated_year,
     wearCount: row.wear_count,
     lastWorn: row.last_worn,
@@ -176,13 +177,25 @@ function analysisToDb(analysis) {
   return updates;
 }
 
-async function analyzeAndSave(id) {
+// hint: { category, subcategory, label } from guided capture (the type the owner picked), optional.
+async function analyzeAndSave(id, hint = null) {
   const item = await getItem(id);
   if (!item) throw new Error('Item not found');
   const key = item.photo_processed || item.photo_original;
   if (!key) throw new Error('Item has no photo');
-  const analysis = await analyzeItemPhoto(keyPath(key));
+  const analysis = await analyzeItemPhoto(keyPath(key), {
+    tagPath: item.photo_tag ? keyPath(item.photo_tag) : null,
+    hint,
+  });
   const changes = { ...analysisToDb(analysis), processing_status: null };
+  if (hint?.category) {
+    changes.category = hint.category;
+    if (hint.subcategory === 'hat') {
+      if (!['hat', 'cap'].includes(changes.subcategory)) changes.subcategory = 'hat';
+    } else if (hint.subcategory) {
+      changes.subcategory = hint.subcategory;
+    }
+  }
   // Make the grid copy for the new category before marking the item done, so the client gets a thumb.
   if (changes.category && changes.category !== item.category) await addWebCopy(key, changes.category);
   const updated = await update('items', id, changes, ITEM_COLUMNS);
@@ -239,12 +252,31 @@ app.get('/api/items/:id', async (req, res) => {
   }
 });
 
-app.post('/api/items', upload.single('photo'), async (req, res) => {
+const CATEGORIES = new Set(['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other']);
+
+app.post('/api/items', upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'tag', maxCount: 1 }]), async (req, res) => {
+  const photoFile = req.files?.photo?.[0];
+  const tagFile = req.files?.tag?.[0];
   try {
-    if (!req.file) return res.status(400).json({ error: 'No photo uploaded' });
-    const finalPath = await convertToJpeg(req.file.path);
+    if (!photoFile) return res.status(400).json({ error: 'No photo uploaded' });
+    const finalPath = await convertToJpeg(photoFile.path);
     const origKey = `originals/${path.basename(finalPath)}`;
     await moveIntoKey(finalPath, origKey);
+
+    let tagKey = null;
+    if (tagFile) {
+      const tagPath = await convertToJpeg(tagFile.path);
+      tagKey = `originals/${path.basename(finalPath).replace(/\.[^.]+$/, '')}-tag${path.extname(tagPath)}`;
+      await moveIntoKey(tagPath, tagKey);
+    }
+
+    // Type picked in guided capture (optional): starting category, and a hint for the AI.
+    const hintCategory = CATEGORIES.has(req.body?.category) ? req.body.category : null;
+    const hint = hintCategory || req.body?.typeLabel ? {
+      category: hintCategory,
+      subcategory: typeof req.body?.subcategory === 'string' ? req.body.subcategory.slice(0, 40) || null : null,
+      label: typeof req.body?.typeLabel === 'string' ? req.body.typeLabel.slice(0, 60) : null,
+    } : null;
 
     let metadata = {};
     if (req.body?.metadata) {
@@ -254,8 +286,8 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
     const row = await insert('items', {
       id: randomUUID(),
       name: metadata.name || req.body?.name || 'Unanalyzed Item',
-      category: metadata.category || req.body?.category || 'other',
-      subcategory: metadata.subcategory || null,
+      category: metadata.category || hintCategory || 'other',
+      subcategory: metadata.subcategory || hint?.subcategory || null,
       color_primary: metadata.colors?.primary || '#888888',
       color_secondary: metadata.colors?.secondary || null,
       color_name: metadata.colors?.name || 'unknown',
@@ -267,6 +299,7 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
       notes: req.body?.notes || '',
       photo_original: origKey,
       photo_processed: null,
+      photo_tag: tagKey,
       nfc_tag_id: req.body?.nfcTagId || null,
       tags: [],
       processing_status: BG_URL ? 'removing-bg' : (aiEnabled() ? 'analyzing' : null),
@@ -292,7 +325,7 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
       if (aiEnabled()) {
         try {
           await update('items', id, { processing_status: 'analyzing' }, ITEM_COLUMNS);
-          await analyzeAndSave(id);
+          await analyzeAndSave(id, hint);
         } catch (err) {
           console.error(`  AI analysis failed for ${origKey}:`, err.message);
           await update('items', id, { processing_status: null }, ITEM_COLUMNS).catch(() => {});
@@ -303,7 +336,7 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
     })();
   } catch (err) {
     console.error('Error adding item:', err);
-    if (req.file?.path) fs.unlink(req.file.path).catch(() => {});
+    for (const f of [photoFile, tagFile]) if (f?.path) fs.unlink(f.path).catch(() => {});
     res.status(500).json({ error: 'Failed to add item' });
   }
 });
@@ -326,10 +359,11 @@ app.put('/api/items/:id', async (req, res) => {
 app.delete('/api/items/:id', async (req, res) => {
   try {
     if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
-    const item = await one('DELETE FROM items WHERE id = $1 RETURNING photo_original, photo_processed', [req.params.id]);
+    const item = await one('DELETE FROM items WHERE id = $1 RETURNING photo_original, photo_processed, photo_tag', [req.params.id]);
     if (item) {
       // Outfits keep working: drop references to the deleted item.
       await query(`UPDATE outfits SET slots = (SELECT COALESCE(jsonb_object_agg(k, CASE WHEN v = to_jsonb($1::text) THEN 'null'::jsonb ELSE v END), '{}'::jsonb) FROM jsonb_each(slots) AS e(k, v)) WHERE slots::text LIKE '%' || $1 || '%'`, [req.params.id]);
+      if (item.photo_tag) await removeKey(item.photo_tag).catch(() => {});
       for (const key of [item.photo_original, item.photo_processed]) {
         await removeKey(key).catch((e) => console.error('  photo delete failed:', e.message));
         for (const web of [webKeyFor(key), webKeyFor(key, 'top')]) if (web) webCopies.delete(web);

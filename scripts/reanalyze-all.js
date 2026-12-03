@@ -47,7 +47,7 @@ async function work(item) {
   const entry = { id: item.id, before: item };
   try {
     const key = item.photo_processed || item.photo_original;
-    const analysis = await analyzeItemPhoto(keyPath(key));
+    const analysis = await analyzeItemPhoto(keyPath(key), { tagPath: item.photo_tag ? keyPath(item.photo_tag) : null });
     let row = await update('items', item.id, analysisToDb(analysis), ITEM_COLUMNS);
     try {
       const v = await estimateValue(row);

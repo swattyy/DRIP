@@ -135,20 +135,33 @@ async function imageForModel(filePath) {
     .flatten({ background: '#ffffff' }).jpeg({ quality: 88 }).toBuffer();
 }
 
-export async function analyzeItemPhoto(filePath) {
+// opts.tagPath: optional close-up of the tag/label (guided capture). opts.hint: { label } = the type the owner picked.
+export async function analyzeItemPhoto(filePath, opts = {}) {
   if (!aiEnabled()) throw new Error('No AI API key configured');
   const b64 = (await imageForModel(filePath)).toString('base64');
+  const tagB64 = opts.tagPath ? (await imageForModel(opts.tagPath)).toString('base64') : null;
+  const extra = [];
+  if (opts.hint?.label) extra.push(`The owner says this item is: ${opts.hint.label}. Treat that as correct for the category.`);
+  if (tagB64) {
+    extra.push('The second image is a close-up of this item\'s tag, label or logo. Read it carefully: use any brand, '
+      + 'product line, model or style code, size, material and country of origin for the name, brand, material, notes '
+      + 'and pricing. Prefer what the tag says over guesses from the first image.');
+  }
+  const prompt = extra.length ? `${extra.join('\n')}\n\n${ANALYZE_PROMPT}` : ANALYZE_PROMPT;
   let text;
   if (GEMINI_API_KEY) {
+    const parts = [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }];
+    if (tagB64) parts.push({ text: 'Image 2: tag / label close-up' }, { inline_data: { mime_type: 'image/jpeg', data: tagB64 } });
+    parts.push({ text: prompt });
     text = await gemini(GEMINI_MODEL, (m) => ({
-      contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: ANALYZE_PROMPT }] }],
+      contents: [{ parts }],
       generationConfig: genConfig(m, 2048, { responseMimeType: 'application/json' }),
     }));
   } else {
-    text = await openrouter([{ role: 'user', content: [
-      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
-      { type: 'text', text: ANALYZE_PROMPT },
-    ] }], 800);
+    const content = [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } }];
+    if (tagB64) content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${tagB64}` } });
+    content.push({ type: 'text', text: prompt });
+    text = await openrouter([{ role: 'user', content }], 800);
   }
   const result = parseJson(text);
   if (result.brand && !result.brandDomain) {

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import { photoUrl } from '../utils/photoUrl';
 import BrandSelect from './BrandSelect';
+import GuidedCapture, { cameraAvailable } from './GuidedCapture';
 
 const CATEGORIES = ['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other'];
 const UPLOAD_CONCURRENCY = 2;
@@ -140,13 +141,15 @@ function EntryCard({ entry, onSave, onDelete }) {
           {status ? (
             <>
               <div className="upload-entry-status">{status}</div>
-              {item?.name && item.name !== 'Unanalyzed Item' && <div className="upload-entry-meta">{item.name}</div>}
+              <div className="upload-entry-meta">
+                {[item?.name && item.name !== 'Unanalyzed Item' ? item.name : entry.typeLabel, entry.hasTag ? '+ tag photo' : null].filter(Boolean).join(' · ')}
+              </div>
             </>
           ) : (
             <>
               <div className="upload-entry-name">{item?.name}</div>
               <div className="upload-entry-meta">
-                {[item?.category, item?.brand, item?.estimatedValue ? `$${item.estimatedValue}` : null].filter(Boolean).join(' · ')}
+                {[item?.category, item?.brand, item?.estimatedValue ? `$${item.estimatedValue}` : null, entry.hasTag ? 'tag read' : null].filter(Boolean).join(' · ')}
               </div>
             </>
           )}
@@ -192,6 +195,7 @@ export default function PhotoUpload() {
   const { addItem, getItem, updateItem, deleteItem, isLoggedIn, login } = useWardrobe();
   const [entries, setEntries] = useState([]); // newest first
   const [dragover, setDragover] = useState(false);
+  const [showCapture, setShowCapture] = useState(false);
   const queue = useRef([]);
   const active = useRef(0);
   const fileRef = useRef();
@@ -209,6 +213,15 @@ export default function PhotoUpload() {
           const file = await prepareImage(job.file);
           const formData = new FormData();
           formData.append('photo', file, file.name);
+          if (job.tag) {
+            const tagFile = await prepareImage(job.tag);
+            formData.append('tag', tagFile, tagFile.name);
+          }
+          if (job.type) {
+            if (job.type.category) formData.append('category', job.type.category);
+            if (job.type.subcategory) formData.append('subcategory', job.type.subcategory);
+            formData.append('typeLabel', job.type.label);
+          }
           const item = await addItem(formData);
           patch(job.id, { status: 'processing', item, since: Date.now() });
         } catch (err) {
@@ -231,6 +244,25 @@ export default function PhotoUpload() {
     ]);
     queue.current.push(...jobs);
     pump();
+  };
+
+  const handleCaptured = ({ photo, tag, type }) => {
+    const id = newId();
+    const job = {
+      id,
+      file: new File([photo], 'photo.jpg', { type: 'image/jpeg' }),
+      tag: tag ? new File([tag], 'tag.jpg', { type: 'image/jpeg' }) : null,
+      type,
+    };
+    setEntries((prev) => [{ id, status: 'queued', preview: URL.createObjectURL(photo), typeLabel: type.label, hasTag: !!tag }, ...prev]);
+    queue.current.push(job);
+    pump();
+  };
+
+  // In-app guided camera where supported (https + camera API); otherwise the phone's own camera app.
+  const openCamera = () => {
+    if (cameraAvailable()) setShowCapture(true);
+    else cameraRef.current?.click();
   };
 
   // Poll items still being processed on the server (cutout, then AI) until they finish.
@@ -287,9 +319,9 @@ export default function PhotoUpload() {
         <>
           {pickers}
           <div className="upload-actions">
-            <button className="upload-camera" onClick={() => cameraRef.current?.click()}>
+            <button className="upload-camera" onClick={openCamera}>
               <span className="upload-camera-title">TAKE PHOTO</span>
-              <span className="upload-camera-hint">Lay it flat on a plain floor or bed, fill the frame</span>
+              <span className="upload-camera-hint">Pick the type, line it up in the outline, then snap the tag</span>
             </button>
             <div className={`upload-zone upload-library ${dragover ? 'dragover' : ''}`}
               onClick={() => fileRef.current?.click()}
@@ -312,12 +344,19 @@ export default function PhotoUpload() {
                   <EntryCard key={entry.id} entry={entry} onSave={handleSave} onDelete={handleDelete} />
                 ))}
               </div>
-              <button className="upload-fab" onClick={() => cameraRef.current?.click()} aria-label="Take another photo">
+              <button className="upload-fab" onClick={openCamera} aria-label="Take another photo">
                 + PHOTO
               </button>
             </>
           )}
         </>
+      )}
+
+      {showCapture && (
+        <GuidedCapture
+          onCapture={handleCaptured}
+          onClose={() => setShowCapture(false)}
+          onUsePhoneCamera={() => { setShowCapture(false); cameraRef.current?.click(); }} />
       )}
     </div>
   );
