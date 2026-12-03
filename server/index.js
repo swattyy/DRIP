@@ -172,8 +172,10 @@ async function analyzeAndSave(id) {
   const key = item.photo_processed || item.photo_original;
   if (!key) throw new Error('Item has no photo');
   const analysis = await analyzeItemPhoto(keyPath(key));
-  const updated = await update('items', id, { ...analysisToDb(analysis), processing_status: null }, ITEM_COLUMNS);
-  if (updated.category !== item.category) await addWebCopy(key, updated.category);
+  const changes = { ...analysisToDb(analysis), processing_status: null };
+  // Make the grid copy for the new category before marking the item done, so the client gets a thumb.
+  if (changes.category && changes.category !== item.category) await addWebCopy(key, changes.category);
+  const updated = await update('items', id, changes, ITEM_COLUMNS);
   console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
   return updated;
 }
