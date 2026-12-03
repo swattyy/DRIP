@@ -8,6 +8,13 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const GEMINI_VALUE_MODEL = process.env.GEMINI_VALUE_MODEL || GEMINI_MODEL;
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash';
 
+// Gemini 2.5 lets us switch thinking off (fast, cheap). Newer models manage thinking themselves and
+// their thinking tokens count toward the output limit, so they get more room instead.
+function genConfig(model, maxTokens, extra = {}) {
+  if (/^gemini-2\.5/.test(model)) return { ...extra, maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } };
+  return { ...extra, maxOutputTokens: Math.max(maxTokens * 4, 8192) };
+}
+
 export const aiEnabled = () => !!(GEMINI_API_KEY || OPENROUTER_API_KEY);
 export const aiStatus = () => (GEMINI_API_KEY ? `Gemini (${GEMINI_MODEL})` : OPENROUTER_API_KEY ? `OpenRouter (${OPENROUTER_MODEL})` : 'DISABLED');
 
@@ -74,7 +81,7 @@ async function gemini(model, body) {
   });
   if (!r.ok) throw new Error(`Gemini API error ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const data = await r.json();
-  return (data.candidates?.[0]?.content?.parts || []).filter((p) => p.text).map((p) => p.text).join('');
+  return (data.candidates?.[0]?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
 }
 
 async function openrouter(messages, maxTokens) {
@@ -101,7 +108,7 @@ export async function analyzeItemPhoto(filePath) {
   if (GEMINI_API_KEY) {
     text = await gemini(GEMINI_MODEL, {
       contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: ANALYZE_PROMPT }] }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } },
+      generationConfig: genConfig(GEMINI_MODEL, 2048, { responseMimeType: 'application/json' }),
     });
   } else {
     text = await openrouter([{ role: 'user', content: [
@@ -143,7 +150,7 @@ Return ONLY valid JSON, no code fences: { "estimatedValue": "number, no $", "val
     ? await gemini(GEMINI_VALUE_MODEL, {
       contents: [{ parts: [{ text: prompt }] }],
       tools: [{ google_search: {} }],
-      generationConfig: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
+      generationConfig: genConfig(GEMINI_VALUE_MODEL, 1024),
     })
     : await openrouter([{ role: 'user', content: prompt }], 300);
   return parseJson(text);
