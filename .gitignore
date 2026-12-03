@@ -9,7 +9,7 @@ Thumbs.db
 photos/originals/
 photos/processed/
 
-# --- added when moving off OneDrive (2026-11-12) ---
+# --- general ---
 node_modules/
 .venv/
 venv/
@@ -27,3 +27,9 @@ __pycache__/
 *.7z
 *.img
 evidence/
+
+# Personal data never goes in the repo (photos live on the NAS, data in Postgres)
+photos/
+data/
+wardrobe-backup.html
+recovery/

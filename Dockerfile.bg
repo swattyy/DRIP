@@ -1,6 +1,6 @@
 # Background removal service: rembg on CPU. The model is baked into the image.
 # isnet-general-use peaks around 1.5 GB per image. BiRefNet models (birefnet-general, -lite, bria-rmbg)
-# need 6.5 GB+ per image on CPU, more than the server VM can spare; pass --build-arg REMBG_MODEL=... on a bigger host.
+# need 6.5 GB+ per image on CPU, more than a small home-server VM can spare; pass --build-arg REMBG_MODEL=... on a bigger host.
 FROM python:3.12-slim
 ARG REMBG_MODEL=isnet-general-use
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 U2NET_HOME=/models REMBG_MODEL=${REMBG_MODEL}

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Set the Gemini API key DRIP uses for photo tagging and value estimates.
-# Usage: ssh -t server sudo drip-set-gemini-key
+# Usage: ssh -t <server> sudo drip-set-gemini-key
 # The key is read without echo and never put on a command line. The script finds the newest Gemini
 # Flash model the key can use, tests it (and web search), then saves the key and model to
 # /etc/drip/drip.env and restarts the app. A key that doesn't work changes nothing.

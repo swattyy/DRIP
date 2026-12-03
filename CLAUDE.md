@@ -6,13 +6,13 @@ A self-hosted wardrobe management web app. Users photograph clothing, get automa
 ## Tech Stack
 - **Frontend**: React 18 + Vite 6, react-router-dom, vanilla CSS
 - **Backend**: Express.js (REST API, photo processing, AI orchestration)
-- **Database**: Postgres 16 in its own container (tables: items, outfits). Moved off Supabase in Dec 2026.
-- **Photo Storage**: Synology NAS share `DRIP`, mounted on the server at /mnt/nas-drip (originals/, processed/, web/ WebP grid copies)
-- **AI Photo Analysis**: Gemini API direct (GEMINI_MODEL, default gemini-2.5-flash) with vision — extracts name, brand, category, colors, material, etc.
+- **Database**: Postgres 16 in its own container (tables: items, outfits)
+- **Photo Storage**: NAS share mounted on the server at /mnt/nas-drip (originals/, processed/, web/ WebP grid copies)
+- **AI Photo Analysis**: Gemini API direct (GEMINI_MODEL, e.g. gemini-3.6-flash; falls back to GEMINI_FALLBACK_MODEL when busy) with vision. Takes the item photo plus an optional tag/label photo and the type picked in guided capture.
 - **AI Value Estimation**: Gemini API direct with Google Search grounding — searches the real web for current retail/resale prices
 - **Background Removal**: rembg in its own container (`bg`), IS-Net (isnet-general-use) by default. BiRefNet needs 6.5 GB+ RAM per image on CPU.
 - **Auth**: single owner password, stored as a scrypt hash (ADMIN_PASSWORD_HASH); signed HttpOnly session cookie; every write needs a session
-- **Hosting**: Docker Compose on the home server, reachable on the tailnet only (tailscale serve). See deploy/README.md.
+- **Hosting**: Docker Compose on a home server, published through a Cloudflare Tunnel. See deploy/README.md.
 - **Styling**: Yeezy-inspired brutalist — light bg (#f2f1ec), JetBrains Mono, no emojis, no rounded corners
 
 ## How AI Fits In
@@ -39,30 +39,29 @@ drip/
 ├── compose.yaml           ← db (Postgres 16), bg (rembg), app (Express + built frontend)
 ├── Dockerfile             ← app image
 ├── Dockerfile.bg          ← background-removal image (model baked in)
-├── deploy/                ← systemd units, backup/password/cutover scripts, deploy README
+├── .env.example           ← every setting, with comments
+├── deploy/                ← systemd units, backup/password/Gemini-key scripts, self-hosting guide
+├── demo/                  ← sample items + illustrated photos for trying DRIP without your own wardrobe
 ├── server/
 │   ├── index.js           ← Express routes (items, outfits, uploads, AI, bg removal)
-│   ├── db.js              ← pg pool + schema (CREATE TABLE IF NOT EXISTS)
-│   ├── storage.js         ← photo files on the NAS mount, WebP grid copies, mount marker check
+│   ├── db.js              ← pg pool + schema (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS)
+│   ├── storage.js         ← photo files on the NAS mount, trimmed WebP grid copies, hung-shirt fix
 │   ├── auth.js            ← scrypt password check, signed session cookie, write lock
-│   ├── ai.js              ← Gemini vision analysis + value estimates
-│   ├── bg-service.py      ← HTTP rembg service used by the bg container
-│   └── bg-worker.py       ← old stdin/stdout worker (local dev only)
+│   ├── ai.js              ← Gemini vision analysis (item + tag photo) and web-grounded value estimates
+│   └── bg-service.py      ← HTTP rembg service used by the bg container
 ├── scripts/
 │   ├── hash-password.js   ← make an ADMIN_PASSWORD_HASH
-│   ├── seed-from-export.js← load items/outfits JSON (Supabase export format) into Postgres
-│   └── migrate-to-supabase.js ← legacy, from the Supabase era
-├── src/                   ← React frontend (useWardrobe.js holds all API calls)
-├── data/wardrobe.json     ← legacy local snapshot from 2026-03-23
-└── recovery/              ← local-only Supabase export (excluded via .git/info/exclude)
+│   ├── seed-demo.js       ← load the demo/ items and photos
+│   ├── seed-from-export.js← load items/outfits JSON (export format) into Postgres
+│   └── reanalyze-all.js   ← re-run AI on every item, with a before/after report
+└── src/                   ← React frontend (useWardrobe.js holds all API calls; GuidedCapture.jsx is the camera; Docs.jsx is /docs)
 ```
 
 ## Self-hosted setup
-- **Server**: home server, checkout at /opt/drip, started by `drip.service` (needs /mnt/nas-drip mounted)
-- **URL**: https://drip.example.ts.net:8440 (tailnet only)
+- **Server**: checkout at /opt/drip, started by `drip.service` (needs /mnt/nas-drip mounted)
+- **URL**: https://digitalregistryofitempairings.com
 - **Secrets**: /etc/drip/drip.env and /etc/drip/db.env on the server (root, 0600). Never commit them.
 - **Backups**: `drip-backup.timer` dumps Postgres nightly to the NAS (DRIP/db-backups, newest 14 kept); the share has daily snapshots.
-- **Supabase**: the old project (org (org)) was exported on 2026-12-01 and kept as a fallback. The app no longer uses it.
 
 ## Database Schema (Postgres, created by server/db.js)
 
@@ -137,6 +136,6 @@ npm run dev:all        # both concurrently
 - AI analysis prompt uses brand-first naming (e.g. "Nike Air Force 1" not "White Sneakers"), tries to find actual product names, saves reference/model numbers to notes field
 - Value estimation uses Gemini direct with `tools: [{ google_search: {} }]` for real web pricing. Thinking disabled via `thinkingConfig: { thinkingBudget: 0 }`.
 - Server transforms between snake_case (Postgres) and camelCase (frontend) via toClientFormat/toDbFormat helpers
-- Photo keys are the same as in Supabase (`originals/<uuid>.jpg`, `processed/<uuid>.png`); the API returns them as `photos/<key>` and photoUrl() prepends "/"
+- Photo keys look like `originals/<uuid>.jpg` and `processed/<uuid>.png`; the API returns them as `photos/<key>` and photoUrl() prepends "/"
 - The app refuses to start if PHOTO_ROOT/.drip-nas-share is missing, so it never writes to an empty mountpoint
 - Grid copies (web/) are trimmed to the item. Tops and outerwear shot on a hanger get the hook and hanger arms erased and are widened by at most 10% (server/storage.js fixHungGarment); originals are never changed. Thick plastic hangers fused with the collar can stay partly visible.
