@@ -29,7 +29,7 @@ __pycache__/
 evidence/
 
 # Personal data never goes in the repo (photos live on the NAS, data in Postgres)
-photos/
-data/
+/photos/
+/data/
 wardrobe-backup.html
 recovery/
