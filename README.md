@@ -1,4 +1,4 @@
-# D.R.I.P. — Digital Registry of Items & Pairings
+# D.R.I.P. (Digital Registry of Items & Pairings)
 
 A self-hosted wardrobe app. Photograph a piece of clothing and DRIP cuts it out, identifies it, prices it and
 files it, so the whole closet lives in one place you can browse, style and shuffle from your phone.
@@ -43,6 +43,11 @@ phone / browser ──► Cloudflare Tunnel ──► app (Express + React build
 Everything runs with Docker Compose on one home server; photos live on a NAS share with daily snapshots. The app
 refuses to start unless the share is mounted, so it never writes to an empty folder.
 Self-hosting guide: [`deploy/README.md`](deploy/README.md).
+
+The site has a full write-up with diagrams of the pipeline, access rules, API and configuration:
+[digitalregistryofitempairings.com/docs](https://digitalregistryofitempairings.com/docs).
+
+![Docs page](docs/screenshots/docs.jpg)
 
 ## Run it locally
 
