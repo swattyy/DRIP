@@ -37,6 +37,7 @@ ssh server 'cd /opt/drip && docker compose build app && sudo docker compose up -
 ## Common tasks
 
 - Change the login password: `ssh -t server sudo drip-set-password`
+- Set or replace the Gemini API key (prompts, tests it, restarts the app): `ssh -t server sudo drip-set-gemini-key`
 - Logs: `ssh server 'cd ~/drip && docker compose logs -f app'`
 - Manual backup: `ssh server sudo drip-backup`
 - Restore a backup: `docker compose exec -T db pg_restore -U drip -d drip --clean < /mnt/nas-drip/db-backups/<file>.dump`
