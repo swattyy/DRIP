@@ -22,6 +22,7 @@ export default function App() {
             <span className="nav-author">Skyler Watson</span>
           </div>
           <a href="/DRIP-Report.pdf" target="_blank" rel="noopener noreferrer" className="nav-docs-btn">DOCS</a>
+          <NavLink to="/upload" className="nav-add-btn">+ ADD</NavLink>
           <span className="nav-subtitle">Digital Registry of Items & Pairings</span>
         </div>
         <div className="nav-links">
@@ -30,7 +31,7 @@ export default function App() {
           <NavLink to="/outfits">Outfits</NavLink>
           <NavLink to="/randomize">Randomize</NavLink>
           <NavLink to="/stats">Stats</NavLink>
-          <NavLink to="/upload">Upload</NavLink>
+          <NavLink to="/upload">Add</NavLink>
           {isLoggedIn ? (
             <button onClick={logout} style={{
               padding: '0.375rem 0.75rem', fontSize: '0.6875rem', fontWeight: 600,

@@ -715,3 +715,114 @@ button.flatlay-piece:hover img { transform: scale(1.03); }
 
 .filter-chip-clear { margin-left: auto; color: var(--danger); border-color: var(--danger); }
 .filter-chip-clear:hover { background: var(--danger); color: var(--bg-primary); }
+
+/* ─── Add Clothes (upload) ──────────────────────────────── */
+
+.upload-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 2rem; }
+.upload-camera {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.625rem;
+  min-height: 180px; padding: 2rem 1.5rem;
+  background: var(--text-primary); color: var(--bg-primary);
+  border: 0; cursor: pointer; transition: opacity var(--transition);
+}
+.upload-camera:hover { opacity: 0.88; }
+.upload-camera-title { font-family: var(--font-mono); font-size: 0.875rem; font-weight: 800; letter-spacing: 0.22em; }
+.upload-camera-hint { font-size: 0.6875rem; letter-spacing: 0.04em; opacity: 0.7; text-align: center; }
+.upload-library { padding: 2rem 1.5rem; display: flex; flex-direction: column; justify-content: center; }
+
+.upload-summary {
+  display: flex; gap: 1.25rem; margin-bottom: 0.75rem;
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted);
+}
+.upload-list { display: flex; flex-direction: column; gap: 0.5rem; padding-bottom: 5rem; }
+.upload-entry { border: 1px solid var(--border); background: var(--bg-primary); }
+.upload-entry.error { border-color: var(--danger); }
+.upload-entry-row { display: flex; align-items: center; gap: 0.875rem; padding: 0.625rem 0.75rem; }
+.upload-entry-img {
+  position: relative; width: 64px; height: 64px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; background: var(--bg-secondary);
+}
+.upload-entry-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.upload-entry-spinner { position: absolute; width: 20px; height: 20px; }
+.upload-entry-body { flex: 1; min-width: 0; }
+.upload-entry-status, .upload-entry-name {
+  font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 700;
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.upload-entry-status { color: var(--text-muted); }
+.upload-entry.error .upload-entry-status { color: var(--danger); }
+.upload-entry-name { line-height: 1.35; }
+.upload-entry-meta {
+  margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.5625rem;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.upload-entry-edit {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.12em;
+  padding: 0.5rem 0.75rem; border: 1px solid var(--border); background: transparent; color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.upload-edit {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0.625rem 0.75rem;
+  padding: 0.75rem; border-top: 1px solid var(--border-subtle);
+}
+.upload-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.upload-field-wide { grid-column: 1 / -1; }
+.upload-field > span {
+  font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted);
+}
+.upload-field input, .upload-field select {
+  width: 100%; font-family: var(--font-mono); font-size: 0.8125rem; letter-spacing: 0.02em;
+  padding: 0.5rem 0.5rem; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-primary);
+  border-radius: 0;
+}
+.upload-color { display: flex; gap: 0.375rem; }
+.upload-color input[type="color"] { width: 40px; flex: 0 0 40px; padding: 0; height: auto; cursor: pointer; }
+.upload-edit-actions { grid-column: 1 / -1; display: flex; gap: 0.5rem; align-items: center; margin-top: 0.25rem; }
+.upload-delete {
+  margin-left: auto; font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
+  letter-spacing: 0.12em; color: var(--danger); padding: 0.5rem 0.25rem;
+}
+
+.upload-login {
+  display: flex; flex-direction: column; gap: 0.75rem; max-width: 360px;
+  padding: 2rem; border: 1.5px solid var(--border);
+}
+.upload-login-title { font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.18em; }
+
+.upload-fab { display: none; }
+
+@media (max-width: 760px) {
+  .upload-actions { grid-template-columns: 1fr; gap: 0.75rem; margin-bottom: 1.5rem; }
+  .upload-camera { min-height: 150px; }
+  .upload-library { padding: 1.25rem; }
+  .upload-library p { display: none; }
+  .upload-fab {
+    display: block; position: fixed; z-index: 50;
+    left: 1rem; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom));
+    padding: 1.05rem; border: 0; background: var(--text-primary); color: var(--bg-primary);
+    font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; letter-spacing: 0.22em;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  }
+  .upload-edit { grid-template-columns: 1fr; }
+  .upload-field input, .upload-field select { font-size: 16px; } /* stops iOS zooming into fields */
+}
+
+/* Home-screen app: keep content clear of the notch / status bar */
+@media (display-mode: standalone) {
+  .nav { padding-top: env(safe-area-inset-top); }
+}
+
+/* Phones: a direct "+ ADD" button in the top bar (the menu row scrolls) instead of DOCS */
+.nav-add-btn { display: none; }
+@media (max-width: 760px) {
+  .nav-docs-btn { display: none; }
+  .nav-add-btn {
+    display: inline-block; padding: 0.5rem 0.9rem;
+    font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; letter-spacing: 0.15em;
+    background: var(--text-primary); color: var(--bg-primary);
+  }
+}

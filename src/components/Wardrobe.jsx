@@ -3,8 +3,37 @@ import { useWardrobe } from '../hooks/useWardrobe';
 import ItemCard from './ItemCard';
 import ItemDetail from './ItemDetail';
 
+// The AI names colours very specifically ("charcoal grey", "blue and white hickory stripe"), so filters
+// group them into basic colour families: the first family word that appears in the name wins.
+const COLOR_FAMILIES = [
+  ['black', ['black']],
+  ['white', ['off-white', 'white', 'cream', 'ivory', 'ecru']],
+  ['grey', ['grey', 'gray', 'charcoal', 'heather', 'silver', 'slate']],
+  ['navy', ['navy']],
+  ['blue', ['blue', 'denim', 'indigo', 'cyan', 'wash', 'teal']],
+  ['green', ['green', 'olive', 'forest', 'sage', 'khaki green']],
+  ['red', ['red', 'maroon', 'burgundy', 'crimson']],
+  ['brown', ['brown', 'tan', 'beige', 'khaki', 'camel', 'chocolate', 'taupe', 'sand']],
+  ['yellow', ['yellow', 'gold', 'mustard']],
+  ['purple', ['purple', 'lavender', 'violet', 'lilac']],
+  ['pink', ['pink', 'rose']],
+  ['orange', ['orange', 'rust']],
+];
+function colorFamily(name) {
+  const n = (name || '').toLowerCase();
+  let best = null, at = Infinity;
+  for (const [family, words] of COLOR_FAMILIES) {
+    for (const w of words) {
+      const i = n.indexOf(w);
+      if (i >= 0 && i < at) { best = family; at = i; }
+    }
+  }
+  return best || 'other';
+}
+
 export default function Wardrobe() {
-  const { items, categories, colors, loading, refresh, silentRefresh } = useWardrobe();
+  const { items, categories, loading, refresh, silentRefresh } = useWardrobe();
+  const colors = COLOR_FAMILIES.map(([f]) => f).filter((f) => items.some((i) => colorFamily(i.colors?.name) === f));
   const [showLogos, setShowLogos] = useState(false);
   const [showPrices, setShowPrices] = useState(false);
   const [priceSort, setPriceSort] = useState(null); // null, 'high', 'low'
@@ -41,7 +70,7 @@ export default function Wardrobe() {
 
   const filtered = sorted.filter((item) => {
     if (activeCategory && item.category !== activeCategory) return false;
-    if (activeColor && item.colors?.name !== activeColor) return false;
+    if (activeColor && colorFamily(item.colors?.name) !== activeColor) return false;
     return true;
   });
 

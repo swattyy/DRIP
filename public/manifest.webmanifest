@@ -1,0 +1,20 @@
+{
+  "name": "D.R.I.P. — Digital Registry of Items & Pairings",
+  "short_name": "DRIP",
+  "description": "Wardrobe, outfits and closet value.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f2f1ec",
+  "theme_color": "#f2f1ec",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Add clothes", "short_name": "Add", "url": "/upload", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Randomize a fit", "short_name": "Randomize", "url": "/randomize", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
