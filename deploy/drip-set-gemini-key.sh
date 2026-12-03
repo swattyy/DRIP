@@ -5,7 +5,7 @@
 set -eu
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 trap 'stty echo 2>/dev/null; rm -f "${TMP:-}"' EXIT INT TERM
-stty -echo; printf 'Paste your Gemini API key (it will not show): '; read -r KEY; stty echo; echo
+stty -echo 2>/dev/null || true; printf 'Paste your Gemini API key (it will not show): '; read -r KEY; stty echo 2>/dev/null || true; echo
 KEY=$(printf %s "$KEY" | tr -d '[:space:]')
 [ -n "$KEY" ] || { echo "No key entered." >&2; exit 1; }
 
