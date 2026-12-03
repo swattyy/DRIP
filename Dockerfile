@@ -15,7 +15,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY server/*.js ./server/
-COPY scripts/hash-password.js scripts/seed-from-export.js ./scripts/
+COPY scripts/hash-password.js scripts/seed-from-export.js scripts/reanalyze-all.js ./scripts/
 USER node
 EXPOSE 8440
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
