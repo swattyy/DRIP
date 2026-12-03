@@ -7,6 +7,9 @@ const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const GEMINI_VALUE_MODEL = process.env.GEMINI_VALUE_MODEL || GEMINI_MODEL;
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash';
+// Used when the main model is overloaded, rate-limited or slow (common on the free tier).
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 120000;
 
 // Gemini 2.5 lets us switch thinking off (fast, cheap). Newer models manage thinking themselves and
 // their thinking tokens count toward the output limit, so they get more room instead.
@@ -73,15 +76,46 @@ function parseJson(text) {
   return JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
 }
 
-async function gemini(model, body) {
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`Gemini API error ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  const data = await r.json();
-  return (data.candidates?.[0]?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
+async function geminiOnce(model, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GEMINI_TIMEOUT_MS);
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) {
+      const err = new Error(`Gemini API error ${r.status} (${model}): ${(await r.text()).replace(/\s+/g, ' ').slice(0, 300)}`);
+      err.status = r.status;
+      throw err;
+    }
+    const data = await r.json();
+    return (data.candidates?.[0]?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      const err = new Error(`Gemini ${model} took longer than ${GEMINI_TIMEOUT_MS / 1000}s`);
+      err.status = 0;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// makeBody(model) builds the request for a given model (generation settings differ per model family).
+// If the main model is overloaded, rate-limited or times out, try the fallback model once.
+async function gemini(model, makeBody) {
+  try {
+    return await geminiOnce(model, makeBody(model));
+  } catch (e) {
+    const retryable = e.status === 0 || e.status === 429 || e.status >= 500;
+    if (!retryable || !GEMINI_FALLBACK_MODEL || GEMINI_FALLBACK_MODEL === model) throw e;
+    console.log(`  ${model} unavailable (${e.message.slice(0, 90)}); trying ${GEMINI_FALLBACK_MODEL}`);
+    return geminiOnce(GEMINI_FALLBACK_MODEL, makeBody(GEMINI_FALLBACK_MODEL));
+  }
 }
 
 async function openrouter(messages, maxTokens) {
@@ -106,10 +140,10 @@ export async function analyzeItemPhoto(filePath) {
   const b64 = (await imageForModel(filePath)).toString('base64');
   let text;
   if (GEMINI_API_KEY) {
-    text = await gemini(GEMINI_MODEL, {
+    text = await gemini(GEMINI_MODEL, (m) => ({
       contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }, { text: ANALYZE_PROMPT }] }],
-      generationConfig: genConfig(GEMINI_MODEL, 2048, { responseMimeType: 'application/json' }),
-    });
+      generationConfig: genConfig(m, 2048, { responseMimeType: 'application/json' }),
+    }));
   } else {
     text = await openrouter([{ role: 'user', content: [
       { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
@@ -146,12 +180,22 @@ Search the brand's official site, Google Shopping, StockX, Grailed, eBay sold li
 
 Return ONLY valid JSON, no code fences: { "estimatedValue": "number, no $", "valueReason": "1-2 sentences: state if retail or resale price, cite the source/platform and specific prices found", "estimatedYear": "year or decade, null if unknown" }`;
 
-  const text = GEMINI_API_KEY
-    ? await gemini(GEMINI_VALUE_MODEL, {
-      contents: [{ parts: [{ text: prompt }] }],
-      tools: [{ google_search: {} }],
-      generationConfig: genConfig(GEMINI_VALUE_MODEL, 1024),
-    })
-    : await openrouter([{ role: 'user', content: prompt }], 300);
-  return parseJson(text);
+  if (!GEMINI_API_KEY) return parseJson(await openrouter([{ role: 'user', content: prompt }], 300));
+
+  const body = (search) => (m) => ({
+    contents: [{ parts: [{ text: prompt }] }],
+    ...(search ? { tools: [{ google_search: {} }] } : {}),
+    generationConfig: genConfig(m, 1024),
+  });
+  try {
+    return parseJson(await gemini(GEMINI_VALUE_MODEL, body(true)));
+  } catch (e) {
+    // Google Search grounding isn't part of the free tier (HTTP 429 "quota", or 403/400). Fall back to the
+    // model's own price knowledge and say so in the reason, rather than failing.
+    if (![400, 403, 429].includes(e.status)) throw e;
+    console.log(`  web search unavailable (${e.status}); estimating value without it`);
+    const result = parseJson(await gemini(GEMINI_VALUE_MODEL, body(false)));
+    if (result.valueReason) result.valueReason = `${result.valueReason} (Estimated without a live web search.)`;
+    return result;
+  }
 }
