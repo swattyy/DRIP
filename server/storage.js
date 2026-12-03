@@ -5,6 +5,10 @@ import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import sharp from 'sharp';
 
+// Don't let libvips keep image files open between operations: on the SMB share an open file can't really
+// be deleted (it lingers until closed), so deleting an item would leave its photos behind.
+sharp.cache(false);
+
 export const PHOTO_ROOT = path.resolve(process.env.PHOTO_ROOT || 'photos');
 const MARKER = path.join(PHOTO_ROOT, '.drip-nas-share');
 const KEY_RE = /^(originals|processed|web)\/[A-Za-z0-9._-]+$/;
