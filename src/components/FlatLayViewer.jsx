@@ -17,10 +17,12 @@ const SLOTS = ['accessory', 'top', 'outerwear', 'bottom', 'shoes', 'other'];
 // hat over the collar, top over the waistband, shoes over the hem, watch beside the hand.
 const W = 400;
 const C = W / 2;
+// Tops are capped by height as well as width, so a narrow (hung) shirt doesn't render longer and
+// bigger than one laid flat: both come out at about the same body length.
 const BOX = {
   accessory: { w: 150, h: 112 },
-  top:       { w: 262, h: 272 },
-  outerwear: { w: 278, h: 292 },
+  top:       { w: 262, h: 228 },
+  outerwear: { w: 278, h: 250 },
   bottom:    { w: 232, h: 350 },
   shoes:     { w: 220, h: 104 },
   other:     { w: 52,  h: 104 },

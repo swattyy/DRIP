@@ -139,3 +139,4 @@ npm run dev:all        # both concurrently
 - Server transforms between snake_case (Postgres) and camelCase (frontend) via toClientFormat/toDbFormat helpers
 - Photo keys are the same as in Supabase (`originals/<uuid>.jpg`, `processed/<uuid>.png`); the API returns them as `photos/<key>` and photoUrl() prepends "/"
 - The app refuses to start if PHOTO_ROOT/.drip-nas-share is missing, so it never writes to an empty mountpoint
+- Grid copies (web/) are trimmed to the item. Tops and outerwear shot on a hanger get the hook and hanger arms erased and are widened by at most 10% (server/storage.js fixHungGarment); originals are never changed. Thick plastic hangers fused with the collar can stay partly visible.

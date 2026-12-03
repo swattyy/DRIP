@@ -34,7 +34,7 @@ function photoPath(key) {
 
 function toClientFormat(row) {
   const main = row.photo_processed || row.photo_original;
-  const web = webKeyFor(main);
+  const web = webKeyFor(main, row.category);
   return {
     id: row.id,
     name: row.name,
@@ -93,9 +93,9 @@ function toDbFormat(body) {
 const getItem = (id) => one('SELECT * FROM items WHERE id = $1', [id]);
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
-async function addWebCopy(key) {
+async function addWebCopy(key, category) {
   try {
-    const web = await makeWebCopy(key);
+    const web = await makeWebCopy(key, category);
     if (web) webCopies.add(web);
   } catch (err) {
     console.error(`  Web copy failed for ${key}:`, err.message);
@@ -173,6 +173,7 @@ async function analyzeAndSave(id) {
   if (!key) throw new Error('Item has no photo');
   const analysis = await analyzeItemPhoto(keyPath(key));
   const updated = await update('items', id, { ...analysisToDb(analysis), processing_status: null }, ITEM_COLUMNS);
+  if (updated.category !== item.category) await addWebCopy(key, updated.category);
   console.log(`  AI analyzed: ${updated.name} (${updated.category})`);
   return updated;
 }
@@ -265,12 +266,12 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
     // Background removal + AI analysis, after the response.
     (async () => {
       const id = row.id;
-      await addWebCopy(origKey);
+      await addWebCopy(origKey, row.category);
       if (BG_URL) {
         try {
           const procKey = await removeBackground(origKey);
           await update('items', id, { photo_processed: procKey }, ITEM_COLUMNS);
-          await addWebCopy(procKey);
+          await addWebCopy(procKey, row.category);
           console.log(`  BG removed: ${origKey} -> ${procKey}`);
         } catch (err) {
           console.error(`  BG removal failed for ${origKey}:`, err.message);
@@ -298,8 +299,11 @@ app.post('/api/items', upload.single('photo'), async (req, res) => {
 app.put('/api/items/:id', async (req, res) => {
   try {
     if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
+    const before = await getItem(req.params.id);
+    if (!before) return res.status(404).json({ error: 'Item not found' });
     const row = await update('items', req.params.id, toDbFormat(req.body || {}), ITEM_COLUMNS);
     if (!row) return res.status(404).json({ error: 'Item not found' });
+    if (row.category !== before.category) await addWebCopy(row.photo_processed || row.photo_original, row.category);
     res.json(toClientFormat(row));
   } catch (err) {
     console.error('Update item error:', err.message);
@@ -316,8 +320,7 @@ app.delete('/api/items/:id', async (req, res) => {
       await query(`UPDATE outfits SET slots = (SELECT COALESCE(jsonb_object_agg(k, CASE WHEN v = to_jsonb($1::text) THEN 'null'::jsonb ELSE v END), '{}'::jsonb) FROM jsonb_each(slots) AS e(k, v)) WHERE slots::text LIKE '%' || $1 || '%'`, [req.params.id]);
       for (const key of [item.photo_original, item.photo_processed]) {
         await removeKey(key).catch((e) => console.error('  photo delete failed:', e.message));
-        const web = webKeyFor(key);
-        if (web) webCopies.delete(web);
+        for (const web of [webKeyFor(key), webKeyFor(key, 'top')]) if (web) webCopies.delete(web);
       }
     }
     res.json({ message: 'Item deleted', id: req.params.id });
@@ -410,7 +413,7 @@ app.post('/api/remove-bg/:id', async (req, res) => {
     const item = await getItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Item not found' });
     const procKey = await removeBackground(item.photo_original);
-    await addWebCopy(procKey);
+    await addWebCopy(procKey, item.category);
     const updated = await update('items', item.id, { photo_processed: procKey }, ITEM_COLUMNS);
     res.json(toClientFormat(updated));
   } catch (err) {
@@ -491,16 +494,16 @@ app.listen(PORT, () => {
 // changes), then remove web copies nothing points at any more.
 async function backfillWebCopies() {
   const before = [...webCopies]; // only these may be removed; uploads during the backfill add new ones
-  const rows = await query('SELECT photo_original, photo_processed FROM items');
+  const rows = await query('SELECT photo_original, photo_processed, category FROM items');
   const wanted = new Set();
   let made = 0;
   for (const r of rows) {
     const key = r.photo_processed || r.photo_original;
-    const web = webKeyFor(key);
+    const web = webKeyFor(key, r.category);
     if (!web) continue;
     wanted.add(web);
     if (webCopies.has(web) || !existsSync(keyPath(key))) continue;
-    await addWebCopy(key);
+    await addWebCopy(key, r.category);
     made++;
   }
   let removed = 0;
