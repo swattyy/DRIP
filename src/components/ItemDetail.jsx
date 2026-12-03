@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import { photoUrl } from '../utils/photoUrl';
+import { formatMoney } from '../utils/money';
 import BrandSelect from './BrandSelect';
 
 const CATEGORIES = ['top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory', 'underwear', 'swimwear', 'activewear', 'other'];
@@ -67,7 +68,7 @@ export default function ItemDetail({ item, onClose }) {
                 fontFamily: 'var(--font-mono)', fontSize: '0.875rem',
                 fontWeight: 700, letterSpacing: '0.04em',
               }}>
-                ${item.estimatedValue}
+                {formatMoney(item.estimatedValue, item.valueMasked)}
               </div>
             )}
             {item.brandDomain && (
@@ -102,7 +103,7 @@ export default function ItemDetail({ item, onClose }) {
                 <span style={{
                   fontFamily: 'var(--font-mono)', fontSize: '1rem',
                   fontWeight: 700,
-                }}>${form.estimatedValue}</span>
+                }}>{formatMoney(form.estimatedValue, item.valueMasked)}</span>
               )}
               {estimating && <div className="processing-spinner" style={{ width: 14, height: 14, borderWidth: 1.5 }} />}
             </div>

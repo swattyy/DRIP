@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { photoUrl } from '../utils/photoUrl';
+import { formatMoney } from '../utils/money';
 
 function BrandLogo({ domain, size = 14 }) {
   const [failed, setFailed] = useState(false);
@@ -82,7 +83,7 @@ export default function ItemCard({ item, onClick, showLogo = false, showPrice = 
             fontWeight: 700, letterSpacing: '0.04em',
             color: 'var(--text-primary)',
           }}>
-            ${item.estimatedValue}
+            {formatMoney(item.estimatedValue, item.valueMasked)}
           </div>
         )}
       </div>

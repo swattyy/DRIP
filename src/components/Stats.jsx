@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
+import { formatMoney, anyMasked } from '../utils/money';
 
 function StatNumber({ label, value, sub }) {
   return (
@@ -47,6 +48,7 @@ function RankList({ title, entries }) {
 
 export default function Stats() {
   const { items, outfits } = useWardrobe();
+  const masked = anyMasked(items);
 
   const stats = useMemo(() => {
     const totalValue = items.reduce((sum, i) => sum + (parseFloat(i.estimatedValue) || 0), 0);
@@ -136,11 +138,11 @@ export default function Stats() {
       {/* Hero numbers */}
       <div className="stat-hero-row">
         <StatNumber label="TOTAL PIECES" value={items.length} />
-        <StatNumber label="CLOSET VALUE" value={`$${stats.totalValue.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`} />
-        <StatNumber label="AVG / PIECE" value={`$${Math.round(stats.avgValue).toLocaleString()}`} />
+        <StatNumber label="CLOSET VALUE" value={formatMoney(stats.totalValue, masked)} />
+        <StatNumber label="AVG / PIECE" value={formatMoney(stats.avgValue, masked)} />
         <StatNumber label="OUTFITS SAVED" value={outfits.length} />
         {stats.highestItem && (
-          <StatNumber label="HIGHEST VALUE" value={`$${Math.round(parseFloat(stats.highestItem.estimatedValue) || 0).toLocaleString()}`}
+          <StatNumber label="HIGHEST VALUE" value={formatMoney(stats.highestItem.estimatedValue, masked)}
             sub={stats.highestItem.name} />
         )}
       </div>
@@ -162,7 +164,7 @@ export default function Stats() {
           <div className="hbar-list">
             {stats.valueByCategory.map((c) => (
               <HBar key={c.name} label={c.name} value={c.value} max={stats.maxCatValue}
-                count={`$${c.value.toLocaleString()}`} />
+                count={formatMoney(c.value, masked)} />
             ))}
           </div>
         </div>

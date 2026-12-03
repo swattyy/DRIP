@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useWardrobe } from '../hooks/useWardrobe';
 import ItemCard from './ItemCard';
 import ItemDetail from './ItemDetail';
+import { formatMoney, anyMasked } from '../utils/money';
 
 // The AI names colours very specifically ("charcoal grey", "blue and white hickory stripe"), so filters
 // group them into basic colour families: the first family word that appears in the name wins.
@@ -121,7 +122,7 @@ export default function Wardrobe() {
                 fontWeight: 700, letterSpacing: '0.02em',
                 color: 'var(--text-primary)',
               }}>
-                ${totalValue.toLocaleString()}
+                {formatMoney(totalValue, anyMasked(items))}
               </div>
             </div>
           )}

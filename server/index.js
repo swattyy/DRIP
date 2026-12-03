@@ -12,7 +12,7 @@ import {
   PHOTO_ROOT, assertStorageMounted, ensureDirs, keyPath, moveIntoKey, writeKey, removeKey,
   webKeyFor, makeWebCopy,
 } from './storage.js';
-import { requireAuth, loginHandler, logoutHandler, sessionHandler } from './auth.js';
+import { requireAuth, loginHandler, logoutHandler, sessionHandler, isLoggedIn } from './auth.js';
 import { analyzeItemPhoto, estimateValue, aiEnabled, aiStatus } from './ai.js';
 
 const app = express();
@@ -32,7 +32,16 @@ function photoPath(key) {
   return key ? `photos/${key}` : null; // photoUrl() on the client prepends "/"
 }
 
-function toClientFormat(row) {
+// Visitors (not logged in) get prices rounded down to the leading digit and no price notes;
+// the UI shows only that first digit. The owner sees real values.
+function maskValue(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const p = 10 ** Math.floor(Math.log10(n));
+  return Math.floor(n / p) * p;
+}
+
+function toClientFormat(row, reveal = true) {
   const main = row.photo_processed || row.photo_original;
   const web = webKeyFor(main, row.category);
   return {
@@ -55,8 +64,9 @@ function toClientFormat(row) {
     },
     nfcTagId: row.nfc_tag_id,
     tags: row.tags,
-    estimatedValue: row.estimated_value,
-    valueReason: row.value_reason,
+    estimatedValue: reveal ? row.estimated_value : maskValue(row.estimated_value),
+    valueReason: reveal ? row.value_reason : null,
+    valueMasked: !reveal,
     estimatedYear: row.estimated_year,
     wearCount: row.wear_count,
     lastWorn: row.last_worn,
@@ -187,7 +197,7 @@ app.get('/api/wardrobe', async (req, res) => {
     const items = await query('SELECT * FROM items ORDER BY date_added DESC');
     const outfits = await query('SELECT * FROM outfits ORDER BY date_created DESC');
     res.json({
-      items: items.map(toClientFormat),
+      items: items.map((r) => toClientFormat(r, isLoggedIn(req))),
       outfits: outfits.map(outfitToClient),
       presets: ['casual', 'work', 'going-out', 'athletic', 'formal', 'date-night', 'travel'],
       meta: { lastUpdated: new Date().toISOString(), totalItems: items.length },
@@ -212,7 +222,7 @@ app.get('/api/items', async (req, res) => {
       where.push(`(name ILIKE ${p} OR brand ILIKE ${p} OR category ILIKE ${p})`);
     }
     const rows = await query(`SELECT * FROM items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date_added DESC`, params);
-    res.json(rows.map(toClientFormat));
+    res.json(rows.map((r) => toClientFormat(r, isLoggedIn(req))));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch items' });
   }
@@ -223,7 +233,7 @@ app.get('/api/items/:id', async (req, res) => {
     if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Item not found' });
     const row = await getItem(req.params.id);
     if (!row) return res.status(404).json({ error: 'Item not found' });
-    res.json(toClientFormat(row));
+    res.json(toClientFormat(row, isLoggedIn(req)));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch item' });
   }
