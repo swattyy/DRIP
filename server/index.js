@@ -58,7 +58,8 @@ function toClientFormat(row, reveal = true) {
     location: row.location,
     notes: row.notes,
     photo: {
-      original: photoPath(row.photo_original),
+      // Raw camera photos can carry GPS (home location): only the logged-in owner gets them.
+      original: reveal ? photoPath(row.photo_original) : null,
       processed: photoPath(row.photo_processed),
       thumb: web && webCopies.has(web) ? photoPath(web) : null,
     },
@@ -118,7 +119,14 @@ app.set('trust proxy', 'loopback, uniquelocal');
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
-for (const dir of ['originals', 'processed', 'web']) {
+// Originals (raw camera files, may contain GPS) are owner-only and never cached by Cloudflare or browsers
+// shared caches. Cutouts and grid copies carry no metadata and stay public.
+app.use('/photos/originals', (req, res, next) => {
+  if (!isLoggedIn(req)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+}, express.static(path.join(PHOTO_ROOT, 'originals'), { cacheControl: false, dotfiles: 'ignore', index: false }));
+for (const dir of ['processed', 'web']) {
   app.use(`/photos/${dir}`, express.static(path.join(PHOTO_ROOT, dir), { maxAge: '1d', dotfiles: 'ignore', index: false }));
 }
 
