@@ -523,6 +523,9 @@ app.post('/api/analyze-all', async (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
+// The old PDF report was replaced by the /docs page.
+app.get('/DRIP-Report.pdf', (req, res) => res.redirect(301, '/docs'));
+
 // ─── Serve frontend (production) ────────────────────────────
 
 const DIST_DIR = path.resolve('dist');

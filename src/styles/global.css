@@ -903,3 +903,88 @@ button.flatlay-piece:hover img { transform: scale(1.03); }
 @media (min-width: 761px) {
   .gc-types { grid-template-columns: repeat(4, 1fr); max-width: 900px; margin: 0 auto; width: 100%; }
 }
+
+/* ─── Docs page ("industrial label" look) ───────────────── */
+
+.docs { position: relative; max-width: 1080px; margin: 0 auto; padding-right: 2.5rem; color: var(--text-primary); }
+.docs-side {
+  position: absolute; right: -0.5rem; top: 0; bottom: 0; width: 1.5rem;
+  writing-mode: vertical-rl; white-space: nowrap; overflow: hidden;
+  font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.32em; color: var(--text-muted);
+}
+.docs-label { font-family: var(--font-mono); font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; }
+.docs-cover { position: relative; padding: 3.5rem 0 0; margin-bottom: 4rem; border-top: 3px solid var(--text-primary); }
+.docs-cover > .docs-label { font-size: 0.875rem; }
+.docs-tag {
+  position: absolute; top: 1rem; right: 0;
+  padding: 0.35rem 0.75rem; background: #ff5a1f; color: #111;
+  font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.14em;
+  transform: rotate(2deg);
+}
+.docs-title {
+  font-family: 'Helvetica Neue', Helvetica, Arial, var(--font-sans); font-weight: 900;
+  font-size: clamp(4.5rem, 16vw, 11rem); line-height: 0.86; letter-spacing: 0.02em;
+  margin: 1rem 0 0.75rem; text-transform: uppercase;
+}
+.docs-sub { font-family: var(--font-mono); font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.3em; color: #5b4636; }
+.docs-counters { display: flex; gap: 2.5rem; margin: 2.5rem 0 2rem; flex-wrap: wrap; }
+.docs-counters div { display: flex; flex-direction: column; gap: 0.25rem; }
+.docs-counters strong { font-family: var(--font-mono); font-size: 2.25rem; font-weight: 800; letter-spacing: 0.04em; }
+.docs-counters span { font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.18em; color: var(--text-muted); }
+.docs-stripes { height: 26px; background: repeating-linear-gradient(-45deg, #111 0 12px, transparent 12px 24px); }
+.docs-stripes.thin { height: 10px; margin-bottom: 1rem; background: repeating-linear-gradient(-45deg, #111 0 6px, transparent 6px 12px); }
+
+.docs-section { margin-bottom: 4.5rem; }
+.docs-section-head { display: flex; align-items: baseline; gap: 1rem; padding-bottom: 0.75rem; margin-bottom: 1.75rem; border-bottom: 1px solid var(--text-primary); }
+.docs-no { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 700; color: #ff5a1f; }
+.docs-section-head .docs-label { font-size: 1.125rem; }
+.docs-lead { font-size: clamp(1.125rem, 2.4vw, 1.5rem); line-height: 1.45; max-width: 46ch; font-weight: 500; }
+.docs-caption { margin-top: 1.25rem; font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.2em; color: #5b4636; }
+
+.docs-steps { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 1px; background: var(--text-primary); border: 1px solid var(--text-primary); }
+.docs-steps li { display: flex; gap: 1rem; padding: 1.25rem; background: var(--bg-primary); }
+.docs-step-no { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 800; line-height: 1; color: #5b4636; }
+.docs-steps h3, .docs-feature h3, .docs-split h3 { font-family: var(--font-mono); font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.14em; margin-bottom: 0.4rem; }
+.docs-steps p, .docs-feature p { font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary); }
+
+.docs-features { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 1rem; }
+.docs-feature { padding: 1.25rem; border: 1px solid var(--border); position: relative; }
+.docs-feature::after { content: '\2197'; position: absolute; top: 0.75rem; right: 0.875rem; font-size: 0.875rem; color: var(--text-muted); }
+
+.docs-arch { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+.docs-node {
+  padding: 0.85rem 1.25rem; border: 1.5px solid var(--text-primary); background: var(--bg-primary);
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; letter-spacing: 0.14em; text-align: center;
+  display: flex; flex-direction: column; gap: 0.3rem;
+}
+.docs-node small { font-weight: 500; letter-spacing: 0.06em; color: var(--text-muted); text-transform: none; }
+.docs-node.dark { background: #111; color: #f2f1ec; }
+.docs-node.accent { background: #ff5a1f; border-color: #ff5a1f; color: #111; }
+.docs-arrow { font-size: 1.25rem; line-height: 1; }
+.docs-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; width: 100%; }
+
+.docs-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.docs-split > div { padding: 1.25rem; border: 1px solid var(--border); }
+.docs-split > div:last-child { background: #111; color: #f2f1ec; border-color: #111; }
+.docs-split ul { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.875rem; line-height: 1.45; }
+.docs-split li::before { content: '\2014  '; color: #ff5a1f; }
+
+.docs-stack { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.docs-stack span { padding: 0.45rem 0.75rem; border: 1px solid var(--text-primary); font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; }
+.docs-stack span:nth-child(3n + 1) { background: #111; color: #f2f1ec; }
+
+.docs-footer p { font-family: var(--font-mono); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.2em; color: var(--text-muted); padding-bottom: 2rem; }
+
+@media (max-width: 760px) {
+  .docs { padding-right: 0; }
+  .docs-side { display: none; }
+  .docs-cover { padding-top: 3rem; }
+  .docs-counters { gap: 1.5rem; }
+  .docs-counters strong { font-size: 1.75rem; }
+  .docs-row { grid-template-columns: 1fr 1fr; }
+  .docs-split { grid-template-columns: 1fr; }
+}
+
+/* Docs sits in the top bar on desktop and in the scrolling menu on phones */
+.nav-links a.nav-docs-link { display: none; }
+@media (max-width: 760px) { .nav-links a.nav-docs-link { display: inline-block; } }
